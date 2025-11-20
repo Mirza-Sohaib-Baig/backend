@@ -20,7 +20,7 @@ class ScrapedDataResponse(BaseModel):
     publication_date: Optional[datetime]
     category: Optional[str]
     tags: Optional[List[str]]
-    metadata: Optional[Dict[str, Any]]
+    item_metadata: Optional[Dict[str, Any]]
     scraper_type: str
     scraped_at: datetime
     created_at: datetime

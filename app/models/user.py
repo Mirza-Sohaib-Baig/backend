@@ -8,10 +8,11 @@ from sqlalchemy.sql import func
 import enum
 
 from app.core.database import Base
+from app.models.permission import user_role
 
 
 class UserRole(str, enum.Enum):
-    """User roles"""
+    """User roles (legacy - kept for backward compatibility)"""
     ADMIN = "admin"
     USER = "user"
 
@@ -28,10 +29,11 @@ class User(Base):
     full_name = Column(String(255), nullable=True)
     is_active = Column(Boolean, default=True)
     is_superuser = Column(Boolean, default=False)
-    role = Column(Enum(UserRole), default=UserRole.USER)
+    role = Column(Enum(UserRole), default=UserRole.USER)  # Legacy field, kept for backward compatibility
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
     # Relationships
     scraping_jobs = relationship("ScrapingJob", back_populates="user", cascade="all, delete-orphan")
+    roles = relationship("Role", secondary=user_role, back_populates="users", lazy="joined")
 

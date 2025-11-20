@@ -25,7 +25,7 @@ class ScrapedData(Base):
     publication_date = Column(DateTime(timezone=True), nullable=True)
     category = Column(String(100), nullable=True, index=True)
     tags = Column(JSON, nullable=True)  # Array of tags
-    metadata = Column(JSON, nullable=True)  # Additional metadata (images, links, etc.)
+    item_metadata = Column(JSON, nullable=True)  # Additional metadata (images, links, etc.)
     scraper_type = Column(String(50), nullable=False, index=True)
     scraped_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

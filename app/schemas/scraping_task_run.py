@@ -19,7 +19,7 @@ class ScrapingTaskRunResponse(BaseModel):
     items_failed: int
     error_message: Optional[str]
     logs: Optional[List[Dict[str, Any]]]
-    metadata: Optional[Dict[str, Any]]
+    run_metadata: Optional[Dict[str, Any]]
     created_at: datetime
 
     class Config:

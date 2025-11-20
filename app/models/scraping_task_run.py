@@ -33,7 +33,7 @@ class ScrapingTaskRun(Base):
     items_failed = Column(Integer, default=0)
     error_message = Column(Text, nullable=True)
     logs = Column(JSON, nullable=True)  # Array of log entries
-    metadata = Column(JSON, nullable=True)  # Additional metadata
+    run_metadata = Column(JSON, nullable=True)  # Additional metadata
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     # Relationships

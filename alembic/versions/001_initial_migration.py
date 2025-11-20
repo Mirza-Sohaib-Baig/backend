@@ -71,7 +71,7 @@ def upgrade() -> None:
         sa.Column('items_failed', sa.Integer(), nullable=True),
         sa.Column('error_message', sa.Text(), nullable=True),
         sa.Column('logs', postgresql.JSON(astext_type=sa.Text()), nullable=True),
-        sa.Column('metadata', postgresql.JSON(astext_type=sa.Text()), nullable=True),
+        sa.Column('run_metadata', postgresql.JSON(astext_type=sa.Text()), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=True),
         sa.ForeignKeyConstraint(['job_id'], ['scraping_jobs.id'], ),
         sa.PrimaryKeyConstraint('id')
@@ -94,7 +94,7 @@ def upgrade() -> None:
         sa.Column('publication_date', sa.DateTime(timezone=True), nullable=True),
         sa.Column('category', sa.String(length=100), nullable=True),
         sa.Column('tags', postgresql.JSON(astext_type=sa.Text()), nullable=True),
-        sa.Column('metadata', postgresql.JSON(astext_type=sa.Text()), nullable=True),
+        sa.Column('item_metadata', postgresql.JSON(astext_type=sa.Text()), nullable=True),
         sa.Column('scraper_type', sa.String(length=50), nullable=False),
         sa.Column('scraped_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=True),

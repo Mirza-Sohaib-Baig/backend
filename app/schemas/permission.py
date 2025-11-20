@@ -1,0 +1,91 @@
+"""
+Permission and Role schemas
+"""
+
+from typing import Optional, List
+from pydantic import BaseModel
+from datetime import datetime
+
+
+# Permission Schemas
+class PermissionBase(BaseModel):
+    """Base permission schema"""
+    name: str
+    description: Optional[str] = None
+    resource: str
+    action: str
+
+
+class PermissionCreate(PermissionBase):
+    """Permission creation schema"""
+    pass
+
+
+class PermissionResponse(PermissionBase):
+    """Permission response schema"""
+    id: int
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+# Role Schemas
+class RoleBase(BaseModel):
+    """Base role schema"""
+    name: str
+    description: Optional[str] = None
+    is_system: bool = False
+    is_active: bool = True
+
+
+class RoleCreate(RoleBase):
+    """Role creation schema"""
+    permission_ids: Optional[List[int]] = []
+
+
+class RoleUpdate(BaseModel):
+    """Role update schema"""
+    name: Optional[str] = None
+    description: Optional[str] = None
+    is_active: Optional[bool] = None
+    permission_ids: Optional[List[int]] = None
+
+
+class RoleResponse(RoleBase):
+    """Role response schema"""
+    id: int
+    permissions: List[PermissionResponse] = []
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class RoleList(BaseModel):
+    """Role list response schema"""
+    items: List[RoleResponse]
+    total: int
+
+
+class PermissionList(BaseModel):
+    """Permission list response schema"""
+    items: List[PermissionResponse]
+    total: int
+
+
+# User Role Assignment
+class UserRoleAssign(BaseModel):
+    """User role assignment schema"""
+    role_ids: List[int]
+
+
+class UserRoleResponse(BaseModel):
+    """User with roles response schema"""
+    user_id: int
+    roles: List[RoleResponse]
+
+    class Config:
+        from_attributes = True
+

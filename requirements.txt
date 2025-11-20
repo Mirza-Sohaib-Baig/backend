@@ -17,6 +17,7 @@ python-dotenv==1.0.0
 # Pydantic
 pydantic==2.5.0
 pydantic-settings==2.1.0
+email-validator==2.1.0
 
 # Task scheduling
 apscheduler==3.10.4

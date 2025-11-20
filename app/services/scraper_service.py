@@ -96,7 +96,7 @@ class ScraperService:
                         publication_date=result.publication_date,
                         category=result.category,
                         tags=result.tags,
-                        metadata=result.metadata,
+                        item_metadata=result.metadata,
                         scraper_type=job.scraper_type.value,
                     )
                     db.add(scraped_data)
