@@ -8,8 +8,12 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import settings
 from app.core.database import engine, Base
+from app.core.logging_config import setup_logging
 from app.api.v1 import api_router
 from app.scheduler.scheduler import start_scheduler, shutdown_scheduler
+
+# Setup logging
+setup_logging(log_level="DEBUG" if settings.DEBUG else "INFO")
 
 # Create database tables
 Base.metadata.create_all(bind=engine)

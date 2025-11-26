@@ -8,13 +8,16 @@ from typing import Optional
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
 from sqlalchemy.orm import Session
+from sqlalchemy import cast, String
 
 from app.core.database import SessionLocal
+from app.core.logging_config import get_logger
 from app.models.scraping_job import ScrapingJob, JobStatus, ScheduleType
 from app.services.scraper_service import ScraperService
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 scheduler = BackgroundScheduler()
 
@@ -102,13 +105,33 @@ def schedule_job(job: ScrapingJob):
         logger.info(f"Scheduled job {job_id} to run daily at {hour:02d}:{minute:02d}")
 
 
+def execute_job_immediately(job_id: int):
+    """Execute a job immediately (queue-like behavior)"""
+    if not scheduler.running:
+        logger.warning("Scheduler not running, starting it...")
+        start_scheduler()
+    
+    # Add job to run immediately
+    job_name = f"immediate_job_{job_id}_{int(datetime.utcnow().timestamp())}"
+    scheduler.add_job(
+        run_scheduled_job,
+        trigger=DateTrigger(run_date=datetime.utcnow()),
+        id=job_name,
+        args=[job_id],
+        replace_existing=False,
+    )
+    logger.info(f"Queued job {job_id} for immediate execution")
+
+
 def load_scheduled_jobs():
     """Load all active scheduled jobs from database"""
     db: Session = SessionLocal()
     try:
+        # Cast enum to string to compare with lowercase value
+        # This avoids SQLAlchemy using enum name instead of value
         jobs = db.query(ScrapingJob).filter(
             ScrapingJob.is_active == True,
-            ScrapingJob.schedule_type != ScheduleType.MANUAL,
+            cast(ScrapingJob.schedule_type, String) != "manual",
         ).all()
 
         for job in jobs:

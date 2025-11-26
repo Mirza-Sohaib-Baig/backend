@@ -44,9 +44,9 @@ class ScrapingJob(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
-    scraper_type = Column(Enum(ScraperType), nullable=False)
-    status = Column(Enum(JobStatus), default=JobStatus.PENDING, index=True)
-    schedule_type = Column(Enum(ScheduleType), default=ScheduleType.MANUAL)
+    scraper_type = Column(Enum(ScraperType, native_enum=False, length=50), nullable=False)
+    status = Column(Enum(JobStatus, native_enum=False, length=50), default=JobStatus.PENDING.value, index=True)
+    schedule_type = Column(Enum(ScheduleType, native_enum=False, length=50), default=ScheduleType.MANUAL.value)
     schedule_config = Column(JSON, nullable=True)  # For interval/daily/hourly config
     config = Column(JSON, nullable=True)  # Scraper-specific configuration
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)

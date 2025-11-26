@@ -29,7 +29,7 @@ class User(Base):
     full_name = Column(String(255), nullable=True)
     is_active = Column(Boolean, default=True)
     is_superuser = Column(Boolean, default=False)
-    role = Column(Enum(UserRole), default=UserRole.USER)  # Legacy field, kept for backward compatibility
+    role = Column(String(50), default=UserRole.USER.value)  # Legacy field, stored as string for compatibility
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 

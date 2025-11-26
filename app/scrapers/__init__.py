@@ -1,17 +1,17 @@
-"""Unified scraper interface and adapters"""
+"""Unified scraper interface and native scrapers"""
 
 from app.scrapers.base import BaseScraper, ScraperResult
-from app.scrapers.reggora_adapter import ReggoraScraperAdapter
-from app.scrapers.fanniemae_adapter import FannieMaeScraperAdapter
-from app.scrapers.housingwire_adapter import HousingWireScraperAdapter
 from app.scrapers.factory import ScraperFactory
+from app.scrapers.reggora import ReggoraScraper
+from app.scrapers.fannie_mae import FannieMaeScraper
+from app.scrapers.housingwire import HousingWireScraper
 
 __all__ = [
     "BaseScraper",
     "ScraperResult",
-    "ReggoraScraperAdapter",
-    "FannieMaeScraperAdapter",
-    "HousingWireScraperAdapter",
     "ScraperFactory",
+    "ReggoraScraper",
+    "FannieMaeScraper",
+    "HousingWireScraper",
 ]
 

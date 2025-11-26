@@ -50,6 +50,40 @@ class Settings(BaseSettings):
         default=3, env="MAX_CONCURRENT_SCRAPERS"
     )
     SCRAPER_TIMEOUT: int = Field(default=30, env="SCRAPER_TIMEOUT")
+    SCRAPER_BATCH_SIZE: int = Field(default=50, env="SCRAPER_BATCH_SIZE")
+    
+    # Scraper-specific delays (can override DEFAULT_SCRAPER_DELAY)
+    REGGORA_SCRAPER_DELAY: float = Field(default=None, env="REGGORA_SCRAPER_DELAY")
+    FANNIE_MAE_SCRAPER_DELAY: float = Field(default=None, env="FANNIE_MAE_SCRAPER_DELAY")
+    HOUSINGWIRE_SCRAPER_DELAY: float = Field(default=None, env="HOUSINGWIRE_SCRAPER_DELAY")
+    
+    # Scraper-specific batch sizes (can override SCRAPER_BATCH_SIZE)
+    REGGORA_SCRAPER_BATCH_SIZE: int = Field(default=None, env="REGGORA_SCRAPER_BATCH_SIZE")
+    FANNIE_MAE_SCRAPER_BATCH_SIZE: int = Field(default=None, env="FANNIE_MAE_SCRAPER_BATCH_SIZE")
+    HOUSINGWIRE_SCRAPER_BATCH_SIZE: int = Field(default=None, env="HOUSINGWIRE_SCRAPER_BATCH_SIZE")
+    
+    # Scraper-specific download directories
+    REGGORA_DOWNLOADS_DIR: str = Field(default="downloads/reggora", env="REGGORA_DOWNLOADS_DIR")
+    FANNIE_MAE_DOWNLOADS_DIR: str = Field(default="downloads/fannie_mae", env="FANNIE_MAE_DOWNLOADS_DIR")
+    HOUSINGWIRE_DOWNLOADS_DIR: str = Field(default="downloads/housingwire", env="HOUSINGWIRE_DOWNLOADS_DIR")
+    
+    def get_scraper_delay(self, scraper_type: str) -> float:
+        """Get delay for a specific scraper type"""
+        delay_map = {
+            "reggora": self.REGGORA_SCRAPER_DELAY,
+            "fannie_mae": self.FANNIE_MAE_SCRAPER_DELAY,
+            "housingwire": self.HOUSINGWIRE_SCRAPER_DELAY,
+        }
+        return delay_map.get(scraper_type.lower()) or self.DEFAULT_SCRAPER_DELAY
+    
+    def get_scraper_batch_size(self, scraper_type: str) -> int:
+        """Get batch size for a specific scraper type"""
+        batch_size_map = {
+            "reggora": self.REGGORA_SCRAPER_BATCH_SIZE,
+            "fannie_mae": self.FANNIE_MAE_SCRAPER_BATCH_SIZE,
+            "housingwire": self.HOUSINGWIRE_SCRAPER_BATCH_SIZE,
+        }
+        return batch_size_map.get(scraper_type.lower()) or self.SCRAPER_BATCH_SIZE
 
     class Config:
         env_file = ".env"

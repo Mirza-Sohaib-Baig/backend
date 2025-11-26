@@ -36,8 +36,14 @@ async def get_current_user(
     if token_type != "access":
         raise credentials_exception
 
-    user_id: int = payload.get("sub")
-    if user_id is None:
+    user_id_str: str = payload.get("sub")
+    if user_id_str is None:
+        raise credentials_exception
+    
+    # Convert string user_id back to int for database query
+    try:
+        user_id: int = int(user_id_str)
+    except (ValueError, TypeError):
         raise credentials_exception
 
     user = db.query(User).filter(User.id == user_id).first()

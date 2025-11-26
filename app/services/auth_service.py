@@ -2,11 +2,10 @@
 Authentication service
 """
 
-from typing import Optional
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.user import UserCreate, UserLogin
 from app.core.security import (
     verify_password,
@@ -15,8 +14,6 @@ from app.core.security import (
     create_refresh_token,
     decode_token,
 )
-from datetime import timedelta
-from app.core.config import settings
 
 
 class AuthService:
@@ -46,6 +43,7 @@ class AuthService:
             username=user_data.username,
             hashed_password=hashed_password,
             full_name=user_data.full_name,
+            role=UserRole.USER.value,  # Use string value "user"
         )
         db.add(db_user)
         db.commit()
@@ -56,7 +54,7 @@ class AuthService:
     def authenticate_user(db: Session, login_data: UserLogin) -> tuple[User, str, str]:
         """Authenticate user and return tokens"""
         user = db.query(User).filter(User.username == login_data.username).first()
-        if not user or not verify_password(login_data.password, user.hashed_password):
+        if not user or not verify_password(login_data.password, str(user.hashed_password)):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Incorrect username or password",
@@ -68,12 +66,12 @@ class AuthService:
                 detail="User account is inactive",
             )
 
-        # Create tokens
+        # Create tokens (sub must be a string for JWT)
         access_token = create_access_token(
-            data={"sub": user.id, "username": user.username}
+            data={"sub": str(user.id), "username": user.username}
         )
         refresh_token = create_refresh_token(
-            data={"sub": user.id, "username": user.username}
+            data={"sub": str(user.id), "username": user.username}
         )
 
         return user, access_token, refresh_token
@@ -95,16 +93,16 @@ class AuthService:
                 detail="Invalid token type",
             )
 
-        user_id = payload.get("sub")
+        user_id_str = payload.get("sub")
         username = payload.get("username")
-        if user_id is None or username is None:
+        if user_id_str is None or username is None:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid token payload",
             )
 
+        # user_id_str is already a string from token
         access_token = create_access_token(
-            data={"sub": user_id, "username": username}
+            data={"sub": user_id_str, "username": username}
         )
         return access_token
-

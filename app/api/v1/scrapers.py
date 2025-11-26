@@ -10,7 +10,7 @@ from sqlalchemy import desc
 from app.core.database import get_db
 from app.core.dependencies import get_current_active_user
 from app.models.user import User
-from app.models.scraping_job import ScrapingJob, JobStatus
+from app.models.scraping_job import ScrapingJob, JobStatus, ScheduleType
 from app.models.scraping_task_run import ScrapingTaskRun
 from app.schemas.scraping_job import (
     ScrapingJobCreate,
@@ -20,6 +20,7 @@ from app.schemas.scraping_job import (
 )
 from app.schemas.scraping_task_run import ScrapingTaskRunResponse, ScrapingTaskRunList
 from app.services.scraper_service import ScraperService
+from app.scheduler.scheduler import execute_job_immediately, schedule_job
 from datetime import datetime
 
 router = APIRouter()
@@ -76,6 +77,11 @@ def schedule_scraper(
     db.add(job)
     db.commit()
     db.refresh(job)
+    
+    # Schedule the job if it's not manual
+    if job.schedule_type != ScheduleType.MANUAL:
+        schedule_job(job)
+    
     return job
 
 

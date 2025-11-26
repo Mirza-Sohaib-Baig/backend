@@ -4,9 +4,9 @@ Scraper factory for creating scraper instances
 
 from typing import Dict, Any, Optional
 from app.scrapers.base import BaseScraper
-from app.scrapers.reggora_adapter import ReggoraScraperAdapter
-from app.scrapers.fanniemae_adapter import FannieMaeScraperAdapter
-from app.scrapers.housingwire_adapter import HousingWireScraperAdapter
+from app.scrapers.reggora import ReggoraScraper
+from app.scrapers.fannie_mae import FannieMaeScraper
+from app.scrapers.housingwire import HousingWireScraper
 from app.models.scraping_job import ScraperType
 
 
@@ -14,9 +14,9 @@ class ScraperFactory:
     """Factory for creating scraper instances"""
 
     _scrapers = {
-        ScraperType.REGGORA: ReggoraScraperAdapter,
-        ScraperType.FANNIE_MAE: FannieMaeScraperAdapter,
-        ScraperType.HOUSINGWIRE: HousingWireScraperAdapter,
+        ScraperType.REGGORA: ReggoraScraper,
+        ScraperType.FANNIE_MAE: FannieMaeScraper,
+        ScraperType.HOUSINGWIRE: HousingWireScraper,
     }
 
     @classmethod
