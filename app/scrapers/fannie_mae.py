@@ -15,6 +15,7 @@ import os
 import logging
 from email.utils import parsedate_to_datetime
 import dateutil.parser
+from decimal import Decimal
 
 from bs4 import BeautifulSoup
 
@@ -176,13 +177,20 @@ class FannieMaeScraper(BaseScraper):
                             except:
                                 pass
                         
+                        priority_decimal = None
+                        if priority_val is not None:
+                            try:
+                                priority_decimal = Decimal(str(priority_val))
+                            except (ValueError, TypeError):
+                                priority_decimal = None
+                        
                         sitemap_entry = FannieMaeSitemapUrl(
                             id=str(uuid.uuid4()),
                             sitemap_url=sitemap_url,
                             page_url=page_url,
                             last_modified=lastmod_dt,
                             change_frequency=changefreq,
-                            priority=float(priority_val) if priority_val is not None else None,
+                            priority=priority_decimal,
                         )
                         db.add(sitemap_entry)
                         stored_count += 1

@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple
 from urllib.parse import urljoin, urlparse
+from decimal import Decimal
 
 import requests
 from bs4 import BeautifulSoup, Tag
@@ -200,12 +201,19 @@ class ReggoraScraper(BaseScraper):
                             except (ValueError, TypeError):
                                 pass
 
+                        priority_decimal = None
+                        if priority_val is not None:
+                            try:
+                                priority_decimal = Decimal(str(priority_val))
+                            except (ValueError, TypeError):
+                                priority_decimal = None
+
                         sitemap_entry = ReggoraSitemapUrl(
                             sitemap_url=sitemap_url_str,
                             page_url=page_url,
                             last_modified=lastmod_dt,
                             change_frequency=changefreq_str,
-                            priority=priority_val,
+                            priority=priority_decimal,
                         )
                         db.add(sitemap_entry)
                         stored_count += 1

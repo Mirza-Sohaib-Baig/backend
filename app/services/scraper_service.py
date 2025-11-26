@@ -90,6 +90,8 @@ class ScraperService:
     @staticmethod
     def _save_fannie_mae_data(db: Session, result: ScraperResult, job_id: int) -> str:
         """Save Fannie Mae scraper data to scraper-specific tables"""
+        from sqlalchemy.exc import IntegrityError
+        
         # Check if page already exists
         existing = db.query(FannieMaePage).filter(FannieMaePage.url == result.url).first()
         if existing:
@@ -119,7 +121,25 @@ class ScraperService:
                 tags=result.tags or [],
             )
             db.add(page)
-            db.flush()
+            try:
+                db.flush()
+            except IntegrityError:
+                # URL already exists (race condition), rollback and fetch existing
+                db.rollback()
+                existing = db.query(FannieMaePage).filter(FannieMaePage.url == result.url).first()
+                if existing:
+                    # Update existing page
+                    existing.title = result.title or existing.title
+                    existing.content = result.content or existing.content
+                    existing.useful_content = result.content or existing.useful_content
+                    existing.author = result.author or existing.author
+                    existing.publish_date = result.publication_date or existing.publish_date
+                    existing.category = result.category or existing.category
+                    existing.tags = result.tags or existing.tags
+                    page = existing
+                else:
+                    # Re-raise if we still can't find it
+                    raise
         
         # Save page links
         if result.metadata and "links" in result.metadata:
@@ -355,6 +375,11 @@ class ScraperService:
                                 "error": f"Database save error: {str(e)}",
                                 "timestamp": datetime.utcnow().isoformat(),
                             })
+                            # Rollback on error to prevent session state issues
+                            try:
+                                db.rollback()
+                            except Exception:
+                                pass
                     else:
                         items_failed += 1
                         logs.append({
@@ -373,7 +398,11 @@ class ScraperService:
                         "processed": global_index + 1,
                         "percentage": round((global_index + 1) / total_urls * 100, 2) if total_urls > 0 else 0
                     }
-                    db.commit()
+                    try:
+                        db.commit()
+                    except Exception as e:
+                        logger.error(f"Error committing cursor state: {str(e)}")
+                        db.rollback()
                 
                 # Log batch progress
                 logger.info(f"Batch completed: {items_scraped} scraped, {items_failed} failed so far")
@@ -396,12 +425,19 @@ class ScraperService:
 
         except Exception as e:
             logger.error(f"Error running job {job_id}: {str(e)}", exc_info=True)
-            task_run.status = TaskRunStatus.FAILED
-            task_run.completed_at = datetime.utcnow()
-            task_run.error_message = str(e)
-            db.commit()
+            try:
+                task_run.status = TaskRunStatus.FAILED
+                task_run.completed_at = datetime.utcnow()
+                task_run.error_message = str(e)
+                db.commit()
+            except Exception:
+                db.rollback()
 
-            job.status = JobStatus.FAILED
+            try:
+                job.status = JobStatus.FAILED
+                db.commit()
+            except Exception:
+                db.rollback()
             db.commit()
 
         return task_run
