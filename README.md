@@ -91,16 +91,25 @@ redis-server
 # See docs/setup/WSL_REDIS_SETUP.md for details
 ```
 
-7. **Start RQ workers** (in separate terminals):
+7. **Start RQ workers** (REQUIRED - jobs won't execute without workers):
 ```bash
-# Start worker for all queues
+# Option 1: Start worker for all queues (single terminal)
 python -m app.workers.worker
 
-# Or start workers for specific queues
+# Option 2: Start workers for specific queues (recommended for production)
 python -m app.workers.worker fannie_mae
 python -m app.workers.worker housingwire
 python -m app.workers.worker reggora
+
+# Option 3: Use helper scripts
+# Windows PowerShell:
+.\scripts\start_workers.ps1
+
+# Linux/macOS:
+./scripts/start_workers.sh
 ```
+
+**⚠️ IMPORTANT**: If you see jobs being enqueued in logs but no execution logs, it means workers are not running. See [RQ Setup Guide](docs/setup/RQ_SETUP.md) for details.
 
 8. **Start the server**:
 ```bash

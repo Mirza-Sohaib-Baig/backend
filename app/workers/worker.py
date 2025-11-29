@@ -18,10 +18,18 @@ Examples:
 import sys
 import os
 from rq import Worker, Queue, Connection
+from rq.worker import SimpleWorker
 from app.rq_config import get_redis_connection, QUEUE_MAP, initialize_queues
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+# Use SimpleWorker on Windows (threading-based) instead of default Worker (fork-based)
+# SimpleWorker works on all platforms but is required on Windows
+if sys.platform == 'win32':
+    WorkerClass = SimpleWorker
+else:
+    WorkerClass = Worker
 
 
 def start_worker(queue_names=None):
@@ -44,9 +52,34 @@ def start_worker(queue_names=None):
         
         logger.info(f"Starting RQ worker for queues: {[q.name for q in worker_queues]}")
         
-        # Create worker
+        # Create worker with proper configuration
+        # On Windows, use SimpleWorker (threading-based) instead of Worker (fork-based)
         with Connection(get_redis_connection()):
-            worker = Worker(worker_queues)
+            # SimpleWorker has different constructor signature than Worker
+            # For SimpleWorker, we can only pass queues
+            if WorkerClass == SimpleWorker:
+                worker = WorkerClass(worker_queues)
+                # On Windows, disable job timeout (SIGALRM not available)
+                # Set job_timeout to None to disable timeout mechanism
+                worker.job_timeout = None
+            else:
+                # Regular Worker supports more options
+                worker = WorkerClass(
+                    worker_queues,
+                    job_timeout='30m',  # 30 minutes timeout per job
+                    default_result_ttl=3600,  # Keep results for 1 hour
+                )
+            logger.info(f"Using {WorkerClass.__name__} (platform: {sys.platform})")
+            
+            # On Windows, patch the death_penalty_class to avoid SIGALRM
+            if sys.platform == 'win32':
+                from contextlib import nullcontext
+                # Replace death_penalty_class with a no-op context manager
+                # This prevents RQ from trying to use SIGALRM
+                original_death_penalty = worker.death_penalty_class
+                worker.death_penalty_class = lambda *args, **kwargs: nullcontext()
+                logger.info("Disabled job timeout mechanism (SIGALRM not available on Windows)")
+            
             worker.work()
     except KeyboardInterrupt:
         logger.info("Worker stopped by user")
