@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.logging_config import get_logger
 from app.models.scraper_specific import HousingWireSitemapUrl, HousingWireArticle
+from app.scrapers.housingwire_auth import setup_authentication
 
 logger = get_logger(__name__)
 
@@ -45,6 +46,33 @@ class HousingWireScraper(BaseScraper):
             }
         )
         self._urls_cache: Optional[List[str]] = None
+        
+        # Set up authentication if credentials are provided
+        self._setup_authentication()
+    
+    def _setup_authentication(self):
+        """Set up authentication for HousingWire"""
+        session_file = settings.HOUSINGWIRE_SESSION_FILE
+        token_url = settings.HOUSINGWIRE_TOKEN_URL
+        email = settings.HOUSINGWIRE_EMAIL
+        token = settings.HOUSINGWIRE_TOKEN
+        
+        # Only set up authentication if at least one method is configured
+        if session_file or token_url or (email and token):
+            logger.info("Setting up HousingWire authentication...")
+            auth = setup_authentication(
+                session=self.session,
+                session_file=session_file,
+                token_url=token_url,
+                email=email,
+                token=token
+            )
+            if auth.is_authenticated:
+                logger.info("HousingWire authentication successful")
+            else:
+                logger.warning("HousingWire authentication failed, proceeding without authentication")
+        else:
+            logger.debug("No HousingWire authentication credentials provided, proceeding without authentication")
 
     def get_name(self) -> str:
         """Get scraper name"""
@@ -356,16 +384,83 @@ class HousingWireScraper(BaseScraper):
                     category = path_parts[cat_index + 1]
 
             # Extract content
-            content_elem = soup.find("div", class_="entry-content") or soup.find(
-                "article"
-            )
             content = ""
+            content_elem = None
+            
+            # Try multiple selectors to find content
+            content_selectors = [
+                "div.entry-content",
+                "article .entry-content",
+                "article",
+                ".post-content",
+                ".article-content",
+                "main article",
+                "main .content",
+                "[role='article']",
+                "[itemprop='articleBody']",
+            ]
+            
+            for selector in content_selectors:
+                try:
+                    content_elem = soup.select_one(selector)
+                    if content_elem and isinstance(content_elem, Tag):
+                        # Check if it has meaningful content
+                        raw_text = content_elem.get_text(strip=True)
+                        if len(raw_text) > 100:  # Minimum content length
+                            logger.debug("Found content using selector: %s (length: %d)", selector, len(raw_text))
+                            break
+                        content_elem = None
+                except (ValueError, AttributeError, KeyError, TypeError):
+                    continue
+            
+            # Fallback to simple find if selectors didn't work
+            if not content_elem:
+                content_elem = soup.find("div", class_="entry-content") or soup.find("article")
+            
             if content_elem and isinstance(content_elem, Tag):
                 # Remove script and style elements
-                for script in content_elem.find_all(["script", "style"]):
+                for script in content_elem.find_all(["script", "style", "nav", "header", "footer", "aside"]):
                     if isinstance(script, Tag):
                         script.decompose()
-                content = content_elem.get_text(strip=True)
+                
+                # Remove unwanted elements
+                unwanted_selectors = [
+                    '.related-posts', '.social-share', '.author-box',
+                    '.newsletter', '.advertisement', '[class*="nav"]',
+                    '[class*="menu"]', '[class*="sidebar"]', '[class*="social"]',
+                    '[class*="share"]', '[class*="related"]', '[class*="comment"]',
+                    '[class*="author-box"]', '[class*="newsletter"]', '[class*="ad"]',
+                ]
+                for unwanted_selector in unwanted_selectors:
+                    try:
+                        for unwanted in content_elem.select(unwanted_selector):
+                            if isinstance(unwanted, Tag):
+                                unwanted.decompose()
+                    except (ValueError, AttributeError, KeyError, TypeError):
+                        pass
+                
+                # Extract text with proper formatting
+                content = content_elem.get_text(separator='\n', strip=True)
+                
+                # Clean up content - remove very short lines and navigation items
+                lines = content.split('\n')
+                cleaned_lines = []
+                for line in lines:
+                    line = line.strip()
+                    if (line and len(line) > 10 and
+                        not line.lower().startswith(("home", "about", "contact", "privacy", "terms")) and
+                        "©" not in line and
+                        "all rights reserved" not in line.lower()):
+                        cleaned_lines.append(line)
+                
+                content = '\n'.join(cleaned_lines)
+                
+                if not content or len(content.strip()) == 0:
+                    logger.warning("No content extracted for URL: %s", url)
+                elif len(content.strip()) < 50:
+                    logger.warning("Content too short for URL: %s (length: %d)", url, len(content))
+                else:
+                    logger.debug("Extracted content for URL: %s (length: %d)", url, len(content))
 
             # Extract summary
             summary_elem = soup.find("meta", attrs={"name": "description"})

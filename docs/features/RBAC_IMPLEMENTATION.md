@@ -26,7 +26,6 @@ A comprehensive Role-Based Access Control (RBAC) system that allows you to restr
 - `app/api/v1/permissions.py` - API endpoints for managing permissions/roles
 - `alembic/versions/002_add_rbac_system.py` - Database migration
 - `scripts/init_permissions.py` - Script to initialize permissions and roles
-- `RBAC_USAGE.md` - Comprehensive usage guide
 
 ### Modified Files
 - `app/models/user.py` - Added many-to-many relationship with roles
@@ -227,5 +226,5 @@ for user in users:
 4. Assign roles to users via API or code
 5. Test permission checks thoroughly
 
-For detailed usage examples, see `RBAC_USAGE.md`.
+For detailed usage examples, see [RBAC Usage Guide](RBAC_USAGE.md).
 

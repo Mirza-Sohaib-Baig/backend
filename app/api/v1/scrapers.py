@@ -20,19 +20,22 @@ from app.schemas.scraping_job import (
 )
 from app.schemas.scraping_task_run import ScrapingTaskRunResponse, ScrapingTaskRunList
 from app.services.scraper_service import ScraperService
-from app.scheduler.scheduler import execute_job_immediately, schedule_job
+from app.scheduler.scheduler import execute_job_immediately, schedule_job, enqueue_scraping_job
+from app.rq_config import QUEUE_MAP
+from app.tasks.scraping_tasks import run_scraping_job
+from rq import Retry
 from datetime import datetime
 
 router = APIRouter()
 
 
-@router.post("/run-now", response_model=ScrapingTaskRunResponse)
+@router.post("/run-now")
 def run_scraper_now(
     job_data: ScrapingJobCreate,
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    """Run a scraper immediately"""
+    """Run a scraper immediately by enqueuing to RQ"""
     # Create temporary job
     job = ScrapingJob(
         name=job_data.name,
@@ -46,10 +49,28 @@ def run_scraper_now(
     db.commit()
     db.refresh(job)
 
-    # Run the job
+    # Enqueue job to RQ
     try:
-        task_run = ScraperService.run_scraping_job(db, job.id, current_user.id)
-        return task_run
+        queue = QUEUE_MAP.get(job.scraper_type.value)
+        if not queue:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"No queue found for scraper type: {job.scraper_type.value}",
+            )
+        
+        rq_job = queue.enqueue(
+            run_scraping_job,
+            job.id,
+            current_user.id,
+            retry=Retry(max=3, interval=[10, 30, 60])
+        )
+        
+        return {
+            "job_id": job.id,
+            "rq_job_id": rq_job.id,
+            "status": "queued",
+            "message": f"Job enqueued to {job.scraper_type.value} queue"
+        }
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

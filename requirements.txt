@@ -22,10 +22,16 @@ email-validator==2.1.0
 # Task scheduling
 apscheduler==3.10.4
 
+# Queue system (RQ - Redis Queue)
+rq==1.15.1
+redis==5.0.1
+rq-dashboard==0.6.1
+
 # Scraping dependencies
 requests==2.31.0
 beautifulsoup4==4.12.2
 aiohttp==3.9.1
+aiofiles==23.2.1
 lxml==4.9.3
 
 # Type stubs for type checking

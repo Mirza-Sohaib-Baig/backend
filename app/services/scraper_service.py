@@ -30,12 +30,20 @@ class ScraperService:
     @staticmethod
     def _save_reggora_data(db: Session, result: ScraperResult, job_id: int) -> int:
         """Save Reggora scraper data to scraper-specific tables"""
+        # Validate content
+        content = result.content if result.content else ""
+        if not content or len(content.strip()) == 0:
+            logger.warning("Attempting to save Reggora resource with empty content: %s", result.url)
+        elif len(content.strip()) < 50:
+            logger.warning("Reggora resource content too short (length: %d): %s", len(content), result.url)
+        
         # Check if resource already exists
         existing = db.query(ReggoraResource).filter(ReggoraResource.url == result.url).first()
         if existing:
-            # Update existing resource
+            # Update existing resource - don't overwrite with empty content
             existing.title = result.title or existing.title
-            existing.content = result.content or existing.content
+            if content and len(content.strip()) > 0:
+                existing.content = content
             existing.excerpt = result.excerpt or existing.excerpt
             existing.author = result.author or existing.author
             existing.publication_date = result.publication_date or existing.publication_date
@@ -48,7 +56,7 @@ class ScraperService:
             resource = ReggoraResource(
                 url=result.url,
                 title=result.title or "",
-                content=result.content,
+                content=content,
                 excerpt=result.excerpt,
                 author=result.author,
                 publication_date=result.publication_date,
@@ -92,17 +100,35 @@ class ScraperService:
         """Save Fannie Mae scraper data to scraper-specific tables"""
         from sqlalchemy.exc import IntegrityError
         
+        # Validate content
+        content = result.content if result.content else ""
+        if not content or len(content.strip()) == 0:
+            logger.warning("Attempting to save Fannie Mae page with empty content: %s", result.url)
+        elif len(content.strip()) < 50:
+            logger.warning("Fannie Mae page content too short (length: %d): %s", len(content), result.url)
+        
+        # Extract metadata
+        metadata = result.metadata or {}
+        local_file_path = metadata.get("local_file_path")
+        file_type = metadata.get("file_type")
+        is_binary = metadata.get("is_binary", False)
+        
         # Check if page already exists
         existing = db.query(FannieMaePage).filter(FannieMaePage.url == result.url).first()
         if existing:
-            # Update existing page
+            # Update existing page - don't overwrite with empty content
             existing.title = result.title or existing.title
-            existing.content = result.content or existing.content
-            existing.useful_content = result.content or existing.useful_content
+            if content and len(content.strip()) > 0:
+                existing.content = content
+                existing.useful_content = content
             existing.author = result.author or existing.author
             existing.publish_date = result.publication_date or existing.publish_date
             existing.category = result.category or existing.category
             existing.tags = result.tags or existing.tags
+            # Update file path if this is a binary file
+            if is_binary and local_file_path:
+                existing.local_file_path = local_file_path
+                existing.file_type = file_type
             page = existing
         else:
             # Create new page
@@ -111,14 +137,16 @@ class ScraperService:
                 id=page_id,
                 url=result.url,
                 title=result.title,
-                content=result.content,
-                useful_content=result.content,
-                page_type=result.metadata.get("page_type") if result.metadata else None,
-                section=result.metadata.get("section") if result.metadata else None,
+                content=content,
+                useful_content=content,
+                page_type=metadata.get("page_type"),
+                section=metadata.get("section"),
                 author=result.author,
                 publish_date=result.publication_date,
                 category=result.category,
                 tags=result.tags or [],
+                local_file_path=local_file_path if is_binary else None,
+                file_type=file_type if is_binary else None,
             )
             db.add(page)
             try:
@@ -128,14 +156,19 @@ class ScraperService:
                 db.rollback()
                 existing = db.query(FannieMaePage).filter(FannieMaePage.url == result.url).first()
                 if existing:
-                    # Update existing page
+                    # Update existing page - don't overwrite with empty content
                     existing.title = result.title or existing.title
-                    existing.content = result.content or existing.content
-                    existing.useful_content = result.content or existing.useful_content
+                    if content and len(content.strip()) > 0:
+                        existing.content = content
+                        existing.useful_content = content
                     existing.author = result.author or existing.author
                     existing.publish_date = result.publication_date or existing.publish_date
                     existing.category = result.category or existing.category
                     existing.tags = result.tags or existing.tags
+                    # Update file path if this is a binary file
+                    if is_binary and local_file_path:
+                        existing.local_file_path = local_file_path
+                        existing.file_type = file_type
                     page = existing
                 else:
                     # Re-raise if we still can't find it
@@ -173,12 +206,20 @@ class ScraperService:
         """Save HousingWire scraper data to scraper-specific tables"""
         from datetime import date as date_type
         
+        # Validate content
+        content = result.content if result.content else ""
+        if not content or len(content.strip()) == 0:
+            logger.warning("Attempting to save HousingWire article with empty content: %s", result.url)
+        elif len(content.strip()) < 50:
+            logger.warning("HousingWire article content too short (length: %d): %s", len(content), result.url)
+        
         # Check if article already exists
         existing = db.query(HousingWireArticle).filter(HousingWireArticle.url == result.url).first()
         if existing:
-            # Update existing article
+            # Update existing article - don't overwrite with empty content
             existing.title = result.title or existing.title
-            existing.content = result.content or existing.content
+            if content and len(content.strip()) > 0:
+                existing.content = content
             existing.summary = result.excerpt or existing.summary
             existing.author = result.author or existing.author
             if result.publication_date:
@@ -200,7 +241,7 @@ class ScraperService:
             article = HousingWireArticle(
                 url=result.url,
                 title=result.title or "",
-                content=result.content,
+                content=content,
                 summary=result.excerpt,
                 author=result.author,
                 published_date=published_date,

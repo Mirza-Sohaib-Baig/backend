@@ -4,6 +4,7 @@
 
 - Python 3.9+
 - PostgreSQL 12+
+- Redis (for RQ queue system)
 - pip
 
 ## Setup Steps
@@ -36,11 +37,13 @@ cp env.example .env
 Edit `.env` and set:
 - `DATABASE_URL`: Your PostgreSQL connection string
 - `SECRET_KEY`: A random secret key for JWT tokens
+- `REDIS_URL`: Redis connection (see [WSL Redis Setup](WSL_REDIS_SETUP.md) if using WSL)
 
 Example `.env`:
 ```env
 DATABASE_URL=postgresql://postgres:password@localhost:5432/scraper_db
 SECRET_KEY=your-super-secret-key-change-this-in-production
+REDIS_URL=redis://localhost:6379/0
 ```
 
 ### 4. Run Migrations
@@ -49,7 +52,24 @@ SECRET_KEY=your-super-secret-key-change-this-in-production
 alembic upgrade head
 ```
 
-### 5. Start the Server
+### 5. Start Redis
+
+```bash
+# On Linux/macOS
+redis-server
+
+# On Windows with WSL
+# See docs/setup/WSL_REDIS_SETUP.md for details
+```
+
+### 6. Start RQ Workers
+
+```bash
+# Start worker for all queues
+python -m app.workers.worker
+```
+
+### 7. Start the Server
 
 ```bash
 python -m app.main
@@ -61,7 +81,7 @@ Or with uvicorn directly:
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-### 6. Access API Documentation
+### 8. Access API Documentation
 
 - Swagger UI: http://localhost:8000/docs
 - ReDoc: http://localhost:8000/redoc
@@ -121,18 +141,15 @@ curl -X GET "http://localhost:8000/api/v1/data" \
 - Check `DATABASE_URL` in `.env` is correct
 - Verify database exists: `psql -l`
 
+### Redis Connection Issues
+
+- Ensure Redis is running
+- Check `REDIS_URL` in `.env` is correct
+- See [WSL Redis Setup](WSL_REDIS_SETUP.md) for WSL-specific instructions
+
 ### Import Errors
 
 - Ensure you're in the `backend` directory
 - Activate virtual environment
 - Install dependencies: `pip install -r requirements.txt`
-
-### Scraper Not Found
-
-The scrapers reference existing scraper folders. Ensure:
-- `reggors-scrapper` folder exists at the workspace root
-- `fanniemae-scraper` folder exists at the workspace root  
-- `housingwire_scraper` folder exists at the workspace root
-
-Or modify the adapter imports in `app/scrapers/` to point to the correct paths.
 

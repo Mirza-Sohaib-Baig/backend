@@ -6,7 +6,7 @@ This guide explains the comprehensive testing system that has been implemented f
 
 A complete testing infrastructure has been created that:
 - Tests all subsystems (authentication, jobs, data retrieval)
-- Tests the job scheduling pipeline (similar to django-queue)
+- Tests the job scheduling pipeline
 - Scrapes entire websites (not just samples)
 - Generates comprehensive logs with 3-day retention
 - Populates the database with scraped data
@@ -33,8 +33,9 @@ A complete testing infrastructure has been created that:
 - **Immediate job execution**: Queue-like behavior with `execute_job_immediately()`
 - **Multiple schedule types**: Interval, hourly, daily
 - **Job management**: Proper scheduling and execution
+- **RQ Integration**: Jobs are enqueued to RQ for parallel execution
 
-### 4. Comprehensive Test Script (`scripts/test_complete_system.py`)
+### 4. Comprehensive Test Script (`scripts/test_system.py`)
 - **Full system testing**: Tests all subsystems
 - **Job pipeline testing**: Tests scheduling, queuing, execution
 - **Full website scraping**: Scrapes entire websites through job system
@@ -48,20 +49,20 @@ A complete testing infrastructure has been created that:
 ```bash
 # Make sure your API server is running first
 # Then run the test script
-python scripts/test_complete_system.py
+python scripts/test_system.py
 ```
 
 ### Options
 
 ```bash
 # Sample-only mode (faster, for development)
-python scripts/test_complete_system.py --sample-only
+python scripts/test_system.py --mode scrapers --sample-only
 
 # Skip scraper tests (only test API endpoints)
-python scripts/test_complete_system.py --skip-scrapers
+python scripts/test_system.py --mode api
 
 # Custom API URL
-python scripts/test_complete_system.py --base-url http://localhost:8000
+python scripts/test_system.py --base-url http://localhost:8000
 ```
 
 ## Test Phases
@@ -69,7 +70,7 @@ python scripts/test_complete_system.py --base-url http://localhost:8000
 For each scraper type (Reggora, Fannie Mae, HousingWire):
 
 ### Phase 1: Direct Scraper Test
-- Quick validation with 5 sample URLs
+- Quick validation with sample URLs
 - Tests scraper functionality directly
 - Fast execution
 
@@ -82,10 +83,10 @@ For each scraper type (Reggora, Fannie Mae, HousingWire):
 
 ### Phase 3: Job Scheduling Pipeline
 Tests the job queue/scheduling system:
-- **Interval jobs**: Creates jobs that run every 2 minutes
+- **Interval jobs**: Creates jobs that run every N minutes
 - **Hourly jobs**: Creates hourly scheduled jobs
 - **Daily jobs**: Creates daily scheduled jobs
-- **Immediate execution**: Tests queue-like immediate job execution
+- **Immediate execution**: Tests queue-like immediate job execution via RQ
 
 ### Phase 4: Pause/Resume
 - Tests job pause functionality
@@ -93,7 +94,7 @@ Tests the job queue/scheduling system:
 
 ## Job Scheduling Pipeline
 
-The system now supports a job queue similar to django-queue:
+The system now supports a job queue with RQ:
 
 ### Creating Scheduled Jobs
 
@@ -127,12 +128,7 @@ job = ScrapingJob(
 
 ### Immediate Job Execution (Queue)
 
-```python
-from app.scheduler.scheduler import execute_job_immediately
-
-# Queue a job for immediate execution
-execute_job_immediately(job_id)
-```
+Jobs are automatically enqueued to RQ when created via API or scheduled.
 
 ## Full Website Scraping
 
@@ -257,6 +253,11 @@ If you see warnings about the scheduler:
 2. Ensure database is accessible
 3. Check database permissions
 
+### Redis Connection Issues
+1. Ensure Redis is running
+2. Check `REDIS_URL` in `.env` is correct
+3. See [WSL Redis Setup](../setup/WSL_REDIS_SETUP.md) for WSL-specific instructions
+
 ### Scraper Import Errors
 Some scrapers may require external dependencies:
 - Check scraper adapter files for requirements
@@ -278,10 +279,9 @@ For very large websites:
 
 ## Next Steps
 
-1. Run the test script: `python scripts/test_complete_system.py`
+1. Run the test script: `python scripts/test_system.py`
 2. Review logs in `logs/` directory
 3. Check test results in `logs/test_results.json`
 4. Verify database population
 5. Monitor scheduled jobs execution
-
 

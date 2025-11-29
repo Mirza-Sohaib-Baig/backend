@@ -16,14 +16,17 @@ from app.core.database import SessionLocal
 from app.core.logging_config import get_logger
 from app.models.scraping_job import ScrapingJob, JobStatus, ScheduleType
 from app.services.scraper_service import ScraperService
+from app.rq_config import get_queue, QUEUE_MAP
+from app.tasks.scraping_tasks import run_scraping_job
+from rq import Retry
 
 logger = get_logger(__name__)
 
 scheduler = BackgroundScheduler()
 
 
-def run_scheduled_job(job_id: int):
-    """Run a scheduled scraping job"""
+def enqueue_scraping_job(job_id: int):
+    """Enqueue a scheduled scraping job to RQ"""
     db: Session = SessionLocal()
     try:
         job = db.query(ScrapingJob).filter(ScrapingJob.id == job_id).first()
@@ -34,8 +37,23 @@ def run_scheduled_job(job_id: int):
             logger.info(f"Job {job_id} is paused, skipping")
             return
 
-        logger.info(f"Running scheduled job {job_id}: {job.name}")
-        ScraperService.run_scraping_job(db, job_id, job.user_id)
+        logger.info(f"Enqueuing scheduled job {job_id}: {job.name}")
+        
+        # Get the appropriate queue for this scraper
+        queue = QUEUE_MAP.get(job.scraper_type.value)
+        if not queue:
+            logger.error(f"No queue found for scraper type: {job.scraper_type.value}")
+            return
+        
+        # Enqueue job to RQ with retry support
+        rq_job = queue.enqueue(
+            run_scraping_job,
+            job_id,
+            job.user_id,
+            retry=Retry(max=3, interval=[10, 30, 60])  # Exponential backoff: 10s, 30s, 60s
+        )
+        
+        logger.info(f"Job {job_id} enqueued to RQ with job ID: {rq_job.id}")
 
         # Update next run time based on schedule
         if job.schedule_type == ScheduleType.INTERVAL:
@@ -48,9 +66,14 @@ def run_scheduled_job(job_id: int):
 
         db.commit()
     except Exception as e:
-        logger.error(f"Error running scheduled job {job_id}: {str(e)}", exc_info=True)
+        logger.error(f"Error enqueuing scheduled job {job_id}: {str(e)}", exc_info=True)
     finally:
         db.close()
+
+
+def run_scheduled_job(job_id: int):
+    """Run a scheduled scraping job (legacy - now enqueues to RQ)"""
+    enqueue_scraping_job(job_id)
 
 
 def schedule_job(job: ScrapingJob):
@@ -106,21 +129,35 @@ def schedule_job(job: ScrapingJob):
 
 
 def execute_job_immediately(job_id: int):
-    """Execute a job immediately (queue-like behavior)"""
-    if not scheduler.running:
-        logger.warning("Scheduler not running, starting it...")
-        start_scheduler()
-    
-    # Add job to run immediately
-    job_name = f"immediate_job_{job_id}_{int(datetime.utcnow().timestamp())}"
-    scheduler.add_job(
-        run_scheduled_job,
-        trigger=DateTrigger(run_date=datetime.utcnow()),
-        id=job_name,
-        args=[job_id],
-        replace_existing=False,
-    )
-    logger.info(f"Queued job {job_id} for immediate execution")
+    """Execute a job immediately by enqueuing to RQ"""
+    db: Session = SessionLocal()
+    try:
+        job = db.query(ScrapingJob).filter(ScrapingJob.id == job_id).first()
+        if not job:
+            logger.error(f"Job {job_id} not found")
+            return None
+        
+        # Get the appropriate queue for this scraper
+        queue = QUEUE_MAP.get(job.scraper_type.value)
+        if not queue:
+            logger.error(f"No queue found for scraper type: {job.scraper_type.value}")
+            return None
+        
+        # Enqueue job to RQ
+        rq_job = queue.enqueue(
+            run_scraping_job,
+            job_id,
+            job.user_id,
+            retry=Retry(max=3, interval=[10, 30, 60])
+        )
+        
+        logger.info(f"Job {job_id} enqueued for immediate execution with RQ job ID: {rq_job.id}")
+        return rq_job.id
+    except Exception as e:
+        logger.error(f"Error enqueuing job {job_id} for immediate execution: {str(e)}", exc_info=True)
+        return None
+    finally:
+        db.close()
 
 
 def load_scheduled_jobs():

@@ -6,6 +6,7 @@ Converts async operations to work with SQLAlchemy
 
 import asyncio
 import aiohttp
+import aiofiles
 import time
 import xml.etree.ElementTree as ET
 from typing import List, Dict, Any, Optional
@@ -23,7 +24,12 @@ from app.scrapers.base import BaseScraper, ScraperResult
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.logging_config import get_logger
-from app.models.scraper_specific import FannieMaeSitemapUrl, FannieMaePage
+from app.core.error_handling import HTTP403Error, DNSError, exponential_backoff, handle_403_with_backoff, handle_dns_error
+from app.models.scraper_specific import (
+    FannieMaeSitemapUrl, 
+    FannieMaePage, 
+    FannieMaeDownloadedFile
+)
 import uuid
 
 logger = get_logger(__name__)
@@ -36,10 +42,54 @@ class FannieMaeScraper(BaseScraper):
         super().__init__(config)
         self.base_url = self.config.get("base_url", "https://www.fanniemae.com")
         self.downloads_dir = settings.FANNIE_MAE_DOWNLOADS_DIR
+        self.download_files = self.config.get("download_files", True)
         self.session: Optional[aiohttp.ClientSession] = None
         self._urls_cache = None
         self._loop = None
         self._semaphore = None
+        
+        # Ensure downloads directory exists
+        if self.download_files:
+            os.makedirs(self.downloads_dir, exist_ok=True)
+        
+        # URL filtering configuration
+        self.problematic_url_patterns = self.config.get(
+            "problematic_url_patterns",
+            [
+                "/media/document/pdf/safety-and-emergency-preparedness",
+                "/media/document/pdf/horizon-daas/",
+                "/media/document/pdf/optimal-internet-speed",
+                "/media/document/pdf/connect-desk-monitors",
+                "/media/document/pdf/common-daas-performance-issues",
+                "/media/document/pdf/daas-new-hire-guide",
+                "/welcome-rtc",
+                "/media/document/pdf/freespace-teams-app-guide-desktop",
+                "/media/document/pdf/welcome-office-network",
+                "/media/document/pdf/new-phone-same-number-different-carrier",
+                "/media/document/pdf/hardware-and-os",
+                "/media/document/pdf/ricoh-print-driver-and-plotter-printing",
+                "/media/document/pdf/new-phone-different-number-same-carrier",
+                "/media/document/pdf/new-phone-same-number-same-carrier",
+                "/media/document/pdf/welcome-office-personal-devices",
+                "/horizon-daas",
+                "/media/document/pdf/welcome-office-conference-rooms",
+                "/media/document/pdf/additional-set",
+                "/media/document/pdf/mail-services-and-multifunction-devices",
+                "/media/document/pdf/day-one-certainity-faqspdf",
+            ]
+        )
+        
+        # External domains that are known to have connectivity issues
+        self.problematic_external_domains = self.config.get(
+            "problematic_external_domains",
+            [
+                "www.duvalidationcenter.com",
+                "duvalidationcenter.com",
+            ]
+        )
+        
+        # Filter external domains (only scrape same domain)
+        self.filter_external_domains = self.config.get("filter_external_domains", True)
 
     def get_name(self) -> str:
         """Get scraper name"""
@@ -211,8 +261,31 @@ class FannieMaeScraper(BaseScraper):
         finally:
             db.close()
 
+    def _should_skip_url(self, url: str) -> bool:
+        """Check if URL should be skipped based on known problematic patterns"""
+        # Check problematic URL patterns
+        for pattern in self.problematic_url_patterns:
+            if pattern in url:
+                logger.debug(f"Skipping known problematic URL pattern: {url} (matches: {pattern})")
+                return True
+        
+        # Check if URL points to a problematic external domain
+        parsed_url = urlparse(url)
+        if parsed_url.netloc in self.problematic_external_domains:
+            logger.debug(f"Skipping URL with problematic external domain: {url}")
+            return True
+        
+        # Filter external domains if enabled
+        if self.filter_external_domains:
+            base_domain = urlparse(self.base_url).netloc
+            if parsed_url.netloc and parsed_url.netloc != base_domain:
+                logger.debug(f"Skipping external domain URL: {url} (base: {base_domain})")
+                return True
+        
+        return False
+    
     def _filter_already_scraped(self, urls: List[str]) -> List[str]:
-        """Filter out URLs that have already been scraped"""
+        """Filter out URLs that have already been scraped and problematic URLs"""
         db = SessionLocal()
         try:
             # Get all already-scraped URLs
@@ -220,9 +293,21 @@ class FannieMaeScraper(BaseScraper):
                 url[0] for url in db.query(FannieMaePage.url).all()
             )
             
-            # Filter out already-scraped URLs
-            new_urls = [url for url in urls if url not in scraped_urls]
-            logger.info(f"Filtered {len(urls)} URLs: {len(new_urls)} new, {len(scraped_urls)} already scraped")
+            # Filter out already-scraped URLs and problematic URLs
+            new_urls = []
+            skipped_count = 0
+            for url in urls:
+                if url in scraped_urls:
+                    continue
+                if self._should_skip_url(url):
+                    skipped_count += 1
+                    continue
+                new_urls.append(url)
+            
+            logger.info(
+                f"Filtered {len(urls)} URLs: {len(new_urls)} new, "
+                f"{len(scraped_urls)} already scraped, {skipped_count} skipped (problematic)"
+            )
             return new_urls
         finally:
             db.close()
@@ -242,44 +327,110 @@ class FannieMaeScraper(BaseScraper):
 
         async with self._semaphore:
             max_retries = self.config.get("max_retries", 3)
+            last_403_url = None
+            
             for attempt in range(max_retries):
                 try:
                     async with self.session.get(url, allow_redirects=True) as response:
                         if response.status == 200:
-                            # Check if binary file
+                            # Reset 403 tracking on success
+                            last_403_url = None
+                            # Check if binary file BEFORE attempting HTML parsing
                             is_binary = self._is_downloadable_file(url)
+                            
                             if is_binary:
-                                content = f"[Binary file - {self._get_file_type(url).upper()}]"
+                                # Handle binary files - download if enabled
+                                file_type = self._get_file_type(url)
+                                
+                                # Download file if enabled
+                                local_file_path = None
+                                if self.download_files:
+                                    local_file_path = await self._download_file(url)
+                                
+                                content_text = f"[Binary file - {file_type.upper()}]"
+                                if local_file_path:
+                                    content_text += f" - Downloaded to: {local_file_path}"
+                                
+                                # Extract basic info from URL
+                                url_path = urlparse(url).path
+                                filename = url_path.split("/")[-1] if url_path else url
+                                # Clean up filename for title
+                                title = filename.replace(".pdf", "").replace("-", " ").replace("_", " ").title()
+                                
+                                logger.debug("Handling binary file: %s (type: %s, downloaded: %s)", 
+                                           url, file_type, local_file_path is not None)
+                                
+                                return ScraperResult(
+                                    url=url,
+                                    title=title,
+                                    content=content_text,
+                                    excerpt=None,
+                                    author=None,
+                                    publication_date=None,
+                                    category=None,
+                                    tags=[],
+                                    metadata={
+                                        "page_type": "data",
+                                        "section": "general",
+                                        "file_type": file_type,
+                                        "is_binary": True,
+                                        "local_file_path": local_file_path,
+                                        "status_code": response.status,
+                                        "images": [],
+                                        "links": [],
+                                        "documents": [],
+                                    },
+                                    success=True,
+                                )
                             else:
+                                # Handle HTML pages - extract content normally
                                 content = await response.text()
-
-                            # Extract page data
-                            page_data = self._extract_page_info(url, content)
-                            return ScraperResult(
-                                url=url,
-                                title=page_data.get("title"),
-                                content=page_data.get("useful_content") or page_data.get("content"),
-                                excerpt=page_data.get("meta_description"),
-                                author=page_data.get("author"),
-                                publication_date=page_data.get("publish_date"),
-                                category=page_data.get("category"),
-                                tags=page_data.get("tags", []),
-                                metadata={
-                                    "page_type": page_data.get("page_type"),
-                                    "section": page_data.get("section"),
-                                    "images": page_data.get("images", []),
-                                    "links": page_data.get("links", []),
-                                    "documents": page_data.get("documents", []),
-                                    "status_code": response.status,
-                                },
-                                success=True,
-                            )
+                                
+                                # Extract page data
+                                page_data = self._extract_page_info(url, content)
+                                useful_content = page_data.get("useful_content") or page_data.get("content") or ""
+                                
+                                # Log content extraction results
+                                if not useful_content or len(useful_content.strip()) == 0:
+                                    logger.warning("No content extracted for URL: %s", url)
+                                elif len(useful_content.strip()) < 50:
+                                    logger.warning("Content too short for URL: %s (length: %d)", url, len(useful_content))
+                                else:
+                                    logger.debug("Extracted content for URL: %s (length: %d)", url, len(useful_content))
+                                
+                                return ScraperResult(
+                                    url=url,
+                                    title=page_data.get("title"),
+                                    content=useful_content,
+                                    excerpt=page_data.get("meta_description"),
+                                    author=page_data.get("author"),
+                                    publication_date=page_data.get("publish_date"),
+                                    category=page_data.get("category"),
+                                    tags=page_data.get("tags", []),
+                                    metadata={
+                                        "page_type": page_data.get("page_type"),
+                                        "section": page_data.get("section"),
+                                        "images": page_data.get("images", []),
+                                        "links": page_data.get("links", []),
+                                        "documents": page_data.get("documents", []),
+                                        "status_code": response.status,
+                                    },
+                                    success=True,
+                                )
                         elif response.status == 403:
+                            # Special handling for 403 errors with exponential backoff
+                            last_403_url = url
                             if attempt < max_retries - 1:
-                                wait_time = 2 ** attempt  # Exponential backoff
+                                # Exponential backoff: 2, 4, 8 seconds (capped at 600s)
+                                wait_time = min(2 ** attempt, 600)
+                                logger.warning(
+                                    f"HTTP 403 error for {url} (attempt {attempt + 1}/{max_retries}). "
+                                    f"Retrying in {wait_time}s with exponential backoff..."
+                                )
                                 await asyncio.sleep(wait_time)
                                 continue
                             else:
+                                logger.error(f"HTTP 403 - Access forbidden after {max_retries} attempts for {url}")
                                 return ScraperResult(
                                     url=url,
                                     success=False,
@@ -292,11 +443,66 @@ class FannieMaeScraper(BaseScraper):
                                 error=f"HTTP {response.status}",
                             )
 
-                except asyncio.TimeoutError:
+                except (aiohttp.ClientConnectorError, aiohttp.ClientOSError) as e:
+                    # DNS or connection errors
+                    if "Name or service not known" in str(e) or "nodename nor servname" in str(e):
+                        # DNS error - use longer delay
+                        if attempt < max_retries - 1:
+                            wait_time = min(10 * (2 ** attempt), 600)  # 10, 20, 40 seconds
+                            logger.warning(
+                                f"DNS error for {url} (attempt {attempt + 1}/{max_retries}). "
+                                f"Retrying in {wait_time}s..."
+                            )
+                            await asyncio.sleep(wait_time)
+                            continue
+                        else:
+                            logger.error(f"DNS error after {max_retries} attempts for {url}")
+                            return ScraperResult(
+                                url=url,
+                                success=False,
+                                error=f"DNS resolution failed: {str(e)}",
+                            )
+                    else:
+                        # Other connection errors
+                        if attempt < max_retries - 1:
+                            wait_time = self.config.get("request_delay", 2.0)
+                            await asyncio.sleep(wait_time)
+                            continue
+                        else:
+                            return ScraperResult(
+                                url=url,
+                                success=False,
+                                error=f"Connection error: {str(e)}",
+                            )
+                except asyncio.TimeoutError as e:
+                    # Timeout errors
                     if attempt < max_retries - 1:
-                        await asyncio.sleep(2)
+                        wait_time = self.config.get("request_delay", 2.0)
+                        logger.warning(
+                            f"Timeout error for {url} (attempt {attempt + 1}/{max_retries}). "
+                            f"Retrying in {wait_time}s..."
+                        )
+                        await asyncio.sleep(wait_time)
                         continue
-                    return ScraperResult(url=url, success=False, error="Request timeout")
+                    else:
+                        logger.error(f"Timeout error after {max_retries} attempts for {url}")
+                        return ScraperResult(
+                            url=url,
+                            success=False,
+                            error=f"Request timeout: {str(e)}",
+                        )
+                except aiohttp.ClientError as e:
+                    # Other HTTP client errors
+                    if attempt < max_retries - 1:
+                        wait_time = self.config.get("request_delay", 2.0)
+                        await asyncio.sleep(wait_time)
+                        continue
+                    else:
+                        return ScraperResult(
+                            url=url,
+                            success=False,
+                            error=f"HTTP client error: {str(e)}",
+                        )
                 except Exception as e:
                     if attempt < max_retries - 1:
                         await asyncio.sleep(2)
@@ -342,7 +548,153 @@ class FannieMaeScraper(BaseScraper):
             return "excel"
         elif url_lower.endswith((".ppt", ".pptx")):
             return "presentation"
+        elif url_lower.endswith(".txt"):
+            return "text"
+        elif url_lower.endswith(".csv"):
+            return "csv"
+        elif "/document/" in url_lower or "/media/document/" in url_lower:
+            return "document"
         return "other"
+    
+    def _get_download_path(self, url: str, file_type: str) -> str:
+        """Generate local download path for file"""
+        filename = os.path.basename(urlparse(url).path)
+        if not filename or "." not in filename:
+            # Generate filename from URL hash
+            filename = f"file_{abs(hash(url)) % 100000}.{file_type}"
+        
+        # Create subdirectory by file type
+        type_dir = os.path.join(self.downloads_dir, file_type)
+        os.makedirs(type_dir, exist_ok=True)
+        
+        # Ensure unique filename
+        base_name, ext = os.path.splitext(filename)
+        if not ext:
+            ext = f".{file_type}"
+        counter = 1
+        full_path = os.path.join(type_dir, filename)
+        while os.path.exists(full_path):
+            filename = f"{base_name}_{counter}{ext}"
+            full_path = os.path.join(type_dir, filename)
+            counter += 1
+        
+        return full_path
+    
+    async def _is_file_already_downloaded(self, url: str) -> Optional[str]:
+        """Check if a file has already been downloaded and return local path if exists"""
+        db = SessionLocal()
+        try:
+            downloaded_file = db.query(FannieMaeDownloadedFile).filter(
+                FannieMaeDownloadedFile.original_url == url,
+                FannieMaeDownloadedFile.download_successful == True
+            ).first()
+            
+            if downloaded_file:
+                # Check if file still exists on disk
+                if os.path.exists(downloaded_file.local_file_path):
+                    # Update last accessed time
+                    downloaded_file.last_accessed = datetime.utcnow()
+                    db.commit()
+                    logger.debug(f"File already downloaded: {url} -> {downloaded_file.local_file_path}")
+                    return downloaded_file.local_file_path
+                else:
+                    # File was deleted, mark as unsuccessful
+                    downloaded_file.download_successful = False
+                    db.commit()
+                    logger.warning(f"Downloaded file missing from disk: {downloaded_file.local_file_path}")
+            
+            return None
+        finally:
+            db.close()
+    
+    async def _record_downloaded_file(
+        self, url: str, local_path: str, file_type: str, file_size: Optional[int] = None
+    ):
+        """Record a successfully downloaded file"""
+        db = SessionLocal()
+        try:
+            # Check if record exists
+            existing = db.query(FannieMaeDownloadedFile).filter(
+                FannieMaeDownloadedFile.original_url == url
+            ).first()
+            
+            if existing:
+                # Update existing record
+                existing.local_file_path = local_path
+                existing.file_type = file_type
+                existing.file_size = file_size
+                existing.download_successful = True
+                existing.download_date = datetime.utcnow()
+                existing.last_accessed = datetime.utcnow()
+            else:
+                # Create new record
+                downloaded_file = FannieMaeDownloadedFile(
+                    id=str(uuid.uuid4()),
+                    original_url=url,
+                    local_file_path=local_path,
+                    file_type=file_type,
+                    file_size=file_size,
+                    download_successful=True,
+                    download_date=datetime.utcnow(),
+                    last_accessed=datetime.utcnow()
+                )
+                db.add(downloaded_file)
+            
+            db.commit()
+            logger.info(f"Recorded downloaded file: {url} -> {local_path}")
+        except Exception as e:
+            logger.error(f"Error recording downloaded file: {e}")
+            db.rollback()
+        finally:
+            db.close()
+    
+    async def _download_file(self, url: str) -> Optional[str]:
+        """Download file and return local path"""
+        if not self.download_files or not self._is_downloadable_file(url):
+            return None
+        
+        # Check if already downloaded
+        existing_path = await self._is_file_already_downloaded(url)
+        if existing_path:
+            return existing_path
+        
+        file_type = self._get_file_type(url)
+        local_path = self._get_download_path(url, file_type)
+        
+        try:
+            if not self.session:
+                await self._initialize_session()
+            
+            async with self.session.get(url) as response:
+                if response.status == 200:
+                    # Get file size from content-length header if available
+                    file_size = None
+                    if 'content-length' in response.headers:
+                        try:
+                            file_size = int(response.headers['content-length'])
+                        except ValueError:
+                            pass
+                    
+                    # Download file
+                    async with aiofiles.open(local_path, "wb") as f:
+                        async for chunk in response.content.iter_chunked(8192):
+                            await f.write(chunk)
+                    
+                    # Get actual file size if not from header
+                    if file_size is None:
+                        file_size = os.path.getsize(local_path)
+                    
+                    # Record download
+                    await self._record_downloaded_file(url, local_path, file_type, file_size)
+                    
+                    logger.info(f"Downloaded file: {url} -> {local_path} ({file_size} bytes)")
+                    return local_path
+                else:
+                    logger.warning(f"Failed to download {url}: HTTP {response.status}")
+                    return None
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+            logger.error(f"Error downloading {url}: {e}")
+            return None
 
     def _extract_page_info(self, url: str, content: str) -> Dict[str, Any]:
         """Extract structured information from page content"""
@@ -413,35 +765,71 @@ class FannieMaeScraper(BaseScraper):
 
     def _extract_useful_content(self, soup: BeautifulSoup) -> str:
         """Extract useful content from HTML page"""
+        # Remove script and style elements
         for script in soup(["script", "style", "nav", "header", "footer", "aside"]):
             script.decompose()
 
+        # Try to find main content areas
         content_selectors = [
-            "main", ".main-content", ".content", ".article-content",
-            ".post-content", ".entry-content", ".news-content",
-            ".press-release", "article", ".article"
+            "main",
+            ".main-content",
+            ".content",
+            ".article-content",
+            ".post-content",
+            ".entry-content",
+            ".news-content",
+            ".press-release",
+            "article",
+            ".article",
         ]
 
         main_content = None
         for selector in content_selectors:
             main_content = soup.select_one(selector)
             if main_content:
+                logger.debug("Found content using selector: %s", selector)
                 break
 
+        # If no main content found, use body
         if not main_content:
             main_content = soup.find("body")
+            if main_content:
+                logger.debug("Using body as fallback for content extraction")
 
         if not main_content:
+            logger.warning("No content element found in page")
             return ""
 
+        # Extract text content
         text_content = main_content.get_text(separator="\n", strip=True)
-        lines = text_content.split("\n")
-        cleaned_lines = [line.strip() for line in lines 
-                        if line.strip() and len(line.strip()) > 10
-                        and not line.lower().startswith(("home", "about", "contact", "privacy", "terms"))
-                        and "©" not in line]
 
-        return "\n".join(cleaned_lines)
+        # Clean up the text
+        lines = text_content.split("\n")
+        cleaned_lines = []
+
+        for line in lines:
+            line = line.strip()
+            # Skip empty lines, navigation items, and common non-content elements
+            if (
+                line
+                and len(line) > 10  # Skip very short lines
+                and not line.lower().startswith(
+                    ("home", "about", "contact", "privacy", "terms")
+                )
+                and not line.lower().endswith(("cookie", "policy", "sitemap"))
+                and "©" not in line
+                and "all rights reserved" not in line.lower()
+            ):
+                cleaned_lines.append(line)
+
+        result = "\n".join(cleaned_lines)
+        if not result or len(result.strip()) == 0:
+            logger.warning("No useful content extracted after cleaning")
+        elif len(result.strip()) < 50:
+            logger.warning("Content too short after cleaning (length: %d)", len(result))
+        else:
+            logger.debug("Extracted useful content (length: %d)", len(result))
+        return result
 
     def _extract_metadata(self, soup: BeautifulSoup, url: str, title: str) -> Dict[str, Any]:
         """Extract comprehensive metadata from the page"""

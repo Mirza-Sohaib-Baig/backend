@@ -18,14 +18,14 @@
 │  │            Unified Scraper Interface                │    │
 │  │  ┌──────────┐  ┌──────────┐  ┌──────────┐        │    │
 │  │  │ Reggora  │  │ Fannie   │  │ Housing  │        │    │
-│  │  │ Adapter  │  │ Mae      │  │ Wire     │        │    │
-│  │  │          │  │ Adapter  │  │ Adapter  │        │    │
+│  │  │ Scraper  │  │ Mae      │  │ Wire     │        │    │
+│  │  │          │  │ Scraper  │  │ Scraper  │        │    │
 │  │  └──────────┘  └──────────┘  └──────────┘        │    │
 │  └────────────────────────────────────────────────────┘    │
 │                                                              │
 │  ┌────────────────────────────────────────────────────┐    │
-│  │              APScheduler                            │    │
-│  │         (Task Scheduling)                           │    │
+│  │         APScheduler + RQ (Redis Queue)             │    │
+│  │         (Task Scheduling & Execution)              │    │
 │  └────────────────────────────────────────────────────┘    │
 └──────────────────────┬──────────────────────────────────────┘
                        │
@@ -38,6 +38,14 @@
 │  │         scraper_cursor_state                        │    │
 │  └────────────────────────────────────────────────────┘    │
 └─────────────────────────────────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────────┐
+│                    Redis (RQ Queue)                         │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐                │
+│  │ fannie_ │  │ housing- │  │ reggora  │                │
+│  │ mae_q   │  │ wire_q   │  │ _q       │                │
+│  └──────────┘  └──────────┘  └──────────┘                │
+└─────────────────────────────────────────────────────────────┘
 ```
 
 ## Component Details
@@ -47,6 +55,7 @@
 - **auth.py**: Authentication endpoints (register, login, refresh, logout)
 - **scrapers.py**: Scraper management (run, schedule, pause, resume)
 - **data.py**: Scraped data retrieval and management
+- **permissions.py**: RBAC permission and role management
 
 ### 2. Core Layer (`app/core/`)
 
@@ -54,6 +63,9 @@
 - **database.py**: SQLAlchemy engine and session management
 - **security.py**: JWT token generation and password hashing
 - **dependencies.py**: FastAPI dependencies for authentication
+- **error_handling.py**: Advanced error handling utilities
+- **rbac.py**: Role-based access control utilities
+- **permissions.py**: Permission definitions
 
 ### 3. Models Layer (`app/models/`)
 
@@ -62,6 +74,8 @@
 - **scraping_task_run.py**: Execution logs
 - **scraped_data.py**: Scraped content storage
 - **scraper_cursor_state.py**: Resume state management
+- **scraper_specific.py**: Scraper-specific data models
+- **permission.py**: RBAC permission and role models
 
 ### 4. Schemas Layer (`app/schemas/`)
 
@@ -74,16 +88,26 @@ Pydantic models for:
 
 - **auth_service.py**: Authentication business logic
 - **scraper_service.py**: Scraping orchestration and job management
+- **permission_service.py**: RBAC management
 
 ### 6. Scrapers Layer (`app/scrapers/`)
 
 - **base.py**: Abstract base class for all scrapers
 - **factory.py**: Factory pattern for creating scraper instances
-- ***_adapter.py**: Adapters wrapping existing scrapers
+- **fannie_mae.py**: Fannie Mae scraper implementation
+- **housingwire.py**: HousingWire scraper implementation
+- **housingwire_auth.py**: HousingWire authentication module
+- **reggora.py**: Reggora scraper implementation
 
 ### 7. Scheduler Layer (`app/scheduler/`)
 
 - **scheduler.py**: APScheduler integration for scheduled jobs
+
+### 8. Queue System (`app/tasks/`, `app/workers/`)
+
+- **tasks/scraping_tasks.py**: RQ job task definitions
+- **workers/worker.py**: RQ worker script
+- **rq_config.py**: RQ configuration
 
 ## Data Flow
 
@@ -91,15 +115,16 @@ Pydantic models for:
 
 1. User creates/schedules a job via API
 2. Job stored in database with status `PENDING`
-3. Scheduler or manual trigger starts job execution
-4. Scraper service:
+3. APScheduler or manual trigger enqueues job to RQ
+4. RQ worker picks up job from queue
+5. Scraper service:
    - Loads cursor state (if resuming)
    - Gets URLs to scrape
    - Creates task run record
-   - Executes scraper adapter
+   - Executes scraper
    - Saves results to database
    - Updates cursor state
-5. Task run marked as `COMPLETED` or `FAILED`
+6. Task run marked as `COMPLETED` or `FAILED`
 
 ### Authentication Flow
 
@@ -116,9 +141,10 @@ Pydantic models for:
 ```
 users (1) ──< (many) scraping_jobs
 scraping_jobs (1) ──< (many) scraping_task_runs
-scraping_jobs (1) ──< (many) scraped_data
+scraping_jobs (1) ──< (many) scraped_data (via scraper-specific tables)
 scraping_jobs (1) ──< (1) scraper_cursor_state
-scraping_task_runs (1) ──< (many) scraped_data
+users (many) ──< (many) roles (via user_role)
+roles (many) ──< (many) permissions (via role_permission)
 ```
 
 ## Security
@@ -126,14 +152,16 @@ scraping_task_runs (1) ──< (many) scraped_data
 - **JWT Tokens**: Access tokens (30 min) and refresh tokens (7 days)
 - **Password Hashing**: bcrypt with passlib
 - **CORS**: Configurable origins
-- **Role-Based Access**: Admin and User roles
+- **Role-Based Access Control**: Granular permissions system
+- **RBAC**: 40+ permissions covering all actions
 
 ## Scalability Considerations
 
 - **Database Connection Pooling**: SQLAlchemy pool configuration
 - **Async Support**: Ready for async scrapers (Fannie Mae)
-- **Scheduler**: Can be extended to use Redis for distributed scheduling
-- **Caching**: Can add Redis for session/token caching
+- **Queue System**: RQ with Redis for distributed job processing
+- **Worker Pools**: Multiple workers for parallel execution
+- **Caching**: Redis for queue management
 
 ## Extension Points
 

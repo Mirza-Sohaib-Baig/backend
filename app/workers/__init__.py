@@ -1,0 +1,4 @@
+"""
+RQ worker module
+"""
+

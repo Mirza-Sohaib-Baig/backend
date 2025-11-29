@@ -6,11 +6,12 @@ A production-grade FastAPI backend that integrates multiple web scrapers with JW
 
 - **Unified Scraper Interface**: Integrates Reggora, Fannie Mae, and HousingWire scrapers
 - **JWT Authentication**: Access and refresh tokens with role-based access control
-- **Task Scheduling**: APScheduler for interval/daily/hourly scheduling
+- **Task Scheduling**: APScheduler with RQ (Redis Queue) for parallel job execution
 - **Resume Functionality**: Cursor-based state management for resuming interrupted scrapes
 - **RESTful API**: Fully documented OpenAPI/Swagger endpoints
 - **PostgreSQL Database**: SQLAlchemy ORM with Alembic migrations
 - **Production Ready**: Error handling, logging, and comprehensive documentation
+- **Queue-Based Architecture**: Redis Queue for scalable, parallel job processing
 
 ## Architecture
 
@@ -22,10 +23,15 @@ backend/
 │   ├── models/          # SQLAlchemy database models
 │   ├── schemas/         # Pydantic request/response schemas
 │   ├── services/        # Business logic layer
-│   ├── scrapers/        # Unified scraper interface and adapters
-│   └── scheduler/       # Task scheduling
+│   ├── scrapers/        # Unified scraper implementations
+│   ├── scheduler/       # Task scheduling (APScheduler)
+│   ├── tasks/           # RQ job task definitions
+│   └── workers/         # RQ worker scripts
 ├── alembic/             # Database migrations
-└── tests/               # Test suite
+├── docs/                # Documentation
+├── scripts/             # Utility scripts
+├── tests/               # Test suite
+└── analysis/            # Migration analysis reports
 ```
 
 ## Database Schema
@@ -44,6 +50,7 @@ backend/
 
 - Python 3.9+
 - PostgreSQL 12+
+- Redis (for RQ queue system)
 - pip
 
 ### Installation
@@ -75,12 +82,34 @@ cp .env.example .env
 alembic upgrade head
 ```
 
-6. **Start the server**:
+6. **Start Redis** (required for RQ queue system):
+```bash
+# On Linux/macOS
+redis-server
+
+# On Windows with WSL
+# See docs/setup/WSL_REDIS_SETUP.md for details
+```
+
+7. **Start RQ workers** (in separate terminals):
+```bash
+# Start worker for all queues
+python -m app.workers.worker
+
+# Or start workers for specific queues
+python -m app.workers.worker fannie_mae
+python -m app.workers.worker housingwire
+python -m app.workers.worker reggora
+```
+
+8. **Start the server**:
 ```bash
 python -m app.main
 # Or with uvicorn directly:
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
+
+For detailed setup instructions, see [Quick Start Guide](docs/setup/QUICKSTART.md) and [Application Startup](docs/setup/START_APP.md).
 
 ## API Documentation
 
@@ -183,19 +212,41 @@ Each adapter implements the `BaseScraper` interface, providing:
 
 ## Task Scheduling
 
-Jobs can be scheduled with:
+The platform uses APScheduler for scheduling and RQ (Redis Queue) for job execution:
+
 - **Manual**: Run on-demand only
 - **Interval**: Run every N minutes
 - **Hourly**: Run every hour
 - **Daily**: Run at specific time daily
-- **Weekly**: Run on specific day/time (future)
+- **Parallel Execution**: Multiple workers can process jobs simultaneously
+- **Queue-Based**: Jobs are queued and processed by worker pools
+
+For detailed setup, see [RQ Setup Guide](docs/setup/RQ_SETUP.md).
+
+## Documentation
+
+Comprehensive documentation is available in the `docs/` directory:
+
+- **[Setup Guides](docs/setup/)** - Installation and configuration
+- **[Architecture](docs/architecture/)** - System design and implementation
+- **[Features](docs/features/)** - Feature-specific documentation
+- **[Analysis Reports](analysis/)** - Scraper migration analysis
+
+See [Documentation Index](docs/README.md) for complete documentation structure.
 
 ## Development
 
 ### Running Tests
 
 ```bash
+# Run all tests
 pytest tests/
+
+# Run specific test file
+pytest tests/test_auth.py
+
+# Test Redis connection
+python -m tests.utils.test_redis_connection
 ```
 
 ### Database Migrations
@@ -225,7 +276,12 @@ isort app/
 3. Configure proper `CORS_ORIGINS`
 4. Use a production WSGI server (e.g., Gunicorn with Uvicorn workers)
 5. Set up PostgreSQL connection pooling
-6. Configure logging and monitoring
+6. Configure Redis for RQ (with persistence enabled)
+7. Set up multiple RQ workers for parallel processing
+8. Configure logging and monitoring
+9. Set up RQ Dashboard for job monitoring: `rq-dashboard`
+
+For detailed deployment instructions, see the [Architecture Documentation](docs/architecture/ARCHITECTURE.md).
 
 ## License
 
