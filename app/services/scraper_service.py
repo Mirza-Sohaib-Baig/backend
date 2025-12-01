@@ -292,6 +292,7 @@ class ScraperService:
         metadata = result.metadata or {}
         author_link = metadata.get("author_link")
         author_bio = metadata.get("author_bio")
+        author_image_url = metadata.get("author_image_url")
         primary_category = metadata.get("primary_category")
         secondary_categories = metadata.get("secondary_categories")
         
@@ -317,6 +318,8 @@ class ScraperService:
                 existing.author_link = author_link  # type: ignore[assignment]
             if author_bio:
                 existing.author_bio = author_bio  # type: ignore[assignment]
+            if author_image_url:
+                existing.author_image_url = author_image_url  # type: ignore[assignment]
             if primary_category:
                 existing.primary_category = primary_category  # type: ignore[assignment]
             if secondary_categories:
@@ -343,6 +346,7 @@ class ScraperService:
                 category=result.category,
                 author_link=author_link,
                 author_bio=author_bio,
+                author_image_url=author_image_url,
                 primary_category=primary_category,
                 secondary_categories=secondary_categories,
                 article_metadata=metadata,

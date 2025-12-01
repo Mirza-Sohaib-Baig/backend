@@ -47,6 +47,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $checkOutput -notmatch "OK" -or $checkOutput -match "ModuleNotFoundError|ImportError") {
         Write-Host "ERROR: Required package 'rq' is not installed in the current environment!" -ForegroundColor Red
         Write-Host "Python executable: $pythonExe" -ForegroundColor Gray
+        Write-Host "Error output: $checkOutput" -ForegroundColor Red
         Write-Host ""
         Write-Host "Would you like to install the required packages now? (Y/N)" -ForegroundColor Yellow
         $response = Read-Host
@@ -64,11 +65,17 @@ try {
                 } else {
                     Write-Host "ERROR: Installation may have failed. Please install manually:" -ForegroundColor Red
                     Write-Host "  & $pythonExe -m pip install -r requirements.txt" -ForegroundColor Yellow
+                    Write-Host ""
+                    Write-Host "Press any key to exit..." -ForegroundColor Yellow
+                    $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
                     exit 1
                 }
             } else {
                 Write-Host "ERROR: Failed to install packages. Please install manually:" -ForegroundColor Red
                 Write-Host "  & $pythonExe -m pip install -r requirements.txt" -ForegroundColor Yellow
+                Write-Host ""
+                Write-Host "Press any key to exit..." -ForegroundColor Yellow
+                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
                 exit 1
             }
         } else {
@@ -76,17 +83,22 @@ try {
             Write-Host "  & $pythonExe -m pip install -r requirements.txt" -ForegroundColor Yellow
             Write-Host "  or" -ForegroundColor Yellow
             Write-Host "  & $pythonExe -m pip install rq redis" -ForegroundColor Yellow
+            Write-Host ""
+            Write-Host "Press any key to exit..." -ForegroundColor Yellow
+            $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
             exit 1
         }
     } else {
         Write-Host "✓ Python dependencies OK" -ForegroundColor Green
     }
-    Write-Host "✓ Python dependencies OK" -ForegroundColor Green
 } catch {
     Write-Host "ERROR: Cannot check Python dependencies!" -ForegroundColor Red
     Write-Host "Error: $_" -ForegroundColor Gray
     Write-Host "Please ensure Python is accessible and try installing:" -ForegroundColor Yellow
     Write-Host "  & $pythonExe -m pip install rq redis" -ForegroundColor Yellow
+    Write-Host ""
+    Write-Host "Press any key to exit..." -ForegroundColor Yellow
+    $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
     exit 1
 }
 
@@ -94,17 +106,27 @@ try {
 Write-Host "Checking Redis connection..." -ForegroundColor Yellow
 try {
     $redisTest = & $pythonExe -c "import redis; r = redis.Redis(host='localhost', port=6379, db=0); r.ping(); print('OK')" 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $redisOutput = $redisTest -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $redisOutput -notmatch "OK") {
         Write-Host "ERROR: Cannot connect to Redis!" -ForegroundColor Red
+        Write-Host "Error output: $redisOutput" -ForegroundColor Red
         Write-Host "Please ensure Redis is running:" -ForegroundColor Yellow
         Write-Host "  - On WSL: sudo service redis-server start" -ForegroundColor Yellow
         Write-Host "  - On Linux: sudo systemctl start redis" -ForegroundColor Yellow
         Write-Host "  - On macOS: brew services start redis" -ForegroundColor Yellow
+        Write-Host "  - On Windows: Start Redis service or use Docker" -ForegroundColor Yellow
+        Write-Host ""
+        Write-Host "Press any key to exit..." -ForegroundColor Yellow
+        $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
         exit 1
     }
     Write-Host "✓ Redis connection OK" -ForegroundColor Green
 } catch {
-    Write-Host "ERROR: Cannot connect to Redis!" -ForegroundColor Red
+    Write-Host "ERROR: Cannot check Redis connection!" -ForegroundColor Red
+    Write-Host "Error: $_" -ForegroundColor Gray
+    Write-Host ""
+    Write-Host "Press any key to exit..." -ForegroundColor Yellow
+    $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
     exit 1
 }
 
@@ -125,15 +147,21 @@ $processes = @()
 foreach ($queue in $queues) {
     Write-Host "Starting worker for queue: $queue..." -ForegroundColor Yellow
     
-    # Start in a new window so we can see output and errors
-    # Use the same Python executable we checked dependencies with
-    # Set working directory to project root so imports work correctly
-    $process = Start-Process $pythonExe -ArgumentList "-m", "app.workers.worker", $queue -PassThru -WindowStyle Normal -WorkingDirectory $projectRoot
-    $processes += $process
-    
-    Write-Host "  ✓ Worker started (PID: $($process.Id))" -ForegroundColor Green
-    Write-Host "  Window opened - check for any errors" -ForegroundColor Cyan
-    Start-Sleep -Seconds 2
+    try {
+        # Start in a new window so we can see output and errors
+        # Use the same Python executable we checked dependencies with
+        # Set working directory to project root so imports work correctly
+        # Add -u flag for unbuffered output so errors show immediately
+        $process = Start-Process $pythonExe -ArgumentList "-u", "-m", "app.workers.worker", $queue -PassThru -WindowStyle Normal -WorkingDirectory $projectRoot -NoNewWindow:$false
+        $processes += $process
+        
+        Write-Host "  ✓ Worker started (PID: $($process.Id))" -ForegroundColor Green
+        Write-Host "  Window opened - check for any errors" -ForegroundColor Cyan
+        Start-Sleep -Seconds 2
+    } catch {
+        Write-Host "  ✗ Failed to start worker for queue: $queue" -ForegroundColor Red
+        Write-Host "  Error: $_" -ForegroundColor Red
+    }
 }
 
 Write-Host ""
@@ -172,9 +200,15 @@ if ($failed.Count -gt 0) {
     Write-Host "  - Redis not running" -ForegroundColor White
     Write-Host "  - Database connection issues" -ForegroundColor White
     Write-Host "  - Missing environment variables" -ForegroundColor White
+    Write-Host "  - Import errors in worker code" -ForegroundColor White
     Write-Host ""
     Write-Host "To see detailed error messages, check the worker windows that opened." -ForegroundColor Yellow
+    Write-Host "You can also check the logs:" -ForegroundColor Yellow
+    Write-Host "  - logs/app.log" -ForegroundColor White
+    Write-Host "  - logs/error.log" -ForegroundColor White
     Write-Host ""
+    Write-Host "Press any key to continue..." -ForegroundColor Yellow
+    $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
 }
 
 Write-Host "Workers are running. Press any key to stop all workers and exit..." -ForegroundColor Cyan

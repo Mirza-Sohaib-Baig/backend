@@ -797,94 +797,226 @@ class HousingWireScraper(BaseScraper):
             
             # Extract author bio from sidebar/about section
             if not author_bio:
-                # Look for author bio in sidebar or about section
-                bio_section = (
-                    soup.select_one(".md\\:w-\\[300px\\] .flex-col span") or
-                    soup.select_one("aside .flex-col span") or
-                    soup.find("div", string=re.compile("is HousingWire"))
+                # Method 1: Look for bio in the "About [Author]" section
+                # Structure: <div class="flex-col ..."><span class="mr-2">Bio text</span><a>see full bio</a></div>
+                about_section = (
+                    soup.select_one(".flex-col.flex.mb-4 span.mr-2") or
+                    soup.select_one(".flex-col.tw-hidden.md\\:flex span.mr-2") or
+                    soup.select_one("div.flex-col span.mr-2")
                 )
-                if bio_section and isinstance(bio_section, Tag):
-                    # Get parent container and extract bio text
-                    parent = bio_section.find_parent()
-                    if parent:
-                        bio_text = parent.get_text(strip=True)
-                        # Extract bio (text before "see full bio" link)
-                        bio_match = re.search(r'(.+?)(?:see full bio|$)', bio_text, re.DOTALL)
-                        if bio_match:
-                            author_bio = bio_match.group(1).strip()
+                if about_section and isinstance(about_section, Tag):
+                    author_bio = about_section.get_text(strip=True)
+                
+                # Method 2: Look for bio in sidebar/about section (alternative structure)
+                if not author_bio:
+                    bio_section = (
+                        soup.select_one(".md\\:w-\\[300px\\] .flex-col span") or
+                        soup.select_one("aside .flex-col span") or
+                        soup.find("div", string=re.compile("is HousingWire"))
+                    )
+                    if bio_section and isinstance(bio_section, Tag):
+                        # Get parent container and extract bio text
+                        parent = bio_section.find_parent()
+                        if parent:
+                            bio_text = parent.get_text(strip=True)
+                            # Extract bio (text before "see full bio" link)
+                            bio_match = re.search(r'(.+?)(?:see full bio|$)', bio_text, re.DOTALL)
+                            if bio_match:
+                                author_bio = bio_match.group(1).strip()
+                
+                # Method 3: Look for bio in mobile view
+                if not author_bio:
+                    mobile_bio = soup.select_one(".flex.md\\:hidden .flex-col span.mr-2")
+                    if mobile_bio and isinstance(mobile_bio, Tag):
+                        author_bio = mobile_bio.get_text(strip=True)
+            
+            # Extract author image
+            author_image_url = None
+            # Look for author image in sidebar/about section
+            author_img = (
+                soup.select_one(".md\\:w-\\[300px\\] .w-10.h-10.rounded-full img") or
+                soup.select_one("aside .w-10.h-10.rounded-full img") or
+                soup.select_one(".flex.items-center.mb-4 .w-10.h-10.rounded-full img") or
+                soup.select_one("header .w-10.h-10.rounded-full img")
+            )
+            if author_img and isinstance(author_img, Tag):
+                img_src = author_img.get("src", "")
+                if isinstance(img_src, str) and img_src:
+                    author_image_url = img_src
+                    if not author_image_url.startswith("http"):
+                        author_image_url = f"{self.base_url}{author_image_url}"
+            
+            # Fallback: Look for author image in JSON-LD
+            if not author_image_url:
+                json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
+                if json_ld and isinstance(json_ld, Tag) and json_ld.string:
+                    try:
+                        json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
+                        data = json.loads(json_str)
+                        if isinstance(data, dict) and "@graph" in data:
+                            for item in data["@graph"]:
+                                if item.get("@type") == "Person" and "image" in item:
+                                    img_data = item["image"]
+                                    if isinstance(img_data, dict) and "url" in img_data:
+                                        author_image_url = img_data["url"]
+                                    elif isinstance(img_data, str):
+                                        author_image_url = img_data
+                                    break
+                    except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+                        pass
             
             # Use author_name as the main author field
             author = author_name
 
             # ===== CATEGORIES EXTRACTION =====
             # Extract primary and secondary categories from multiple sources
+            # Priority: Breadcrumb (shows hierarchy) > Header links > JSON-LD > Meta tags > URL
             categories = []
+            breadcrumb_categories = []  # Categories from breadcrumb (most reliable for hierarchy)
             primary_category = None
             secondary_categories = []
             
-            # Method 1: Breadcrumb navigation in header
-            breadcrumb_links = soup.select("header .text-14 a")
-            for link in breadcrumb_links:
-                if isinstance(link, Tag):
-                    href = link.get("href", "")
-                    text = link.get_text(strip=True)
-                    if isinstance(href, str) and "/category/" in href:
-                        cat_name = href.split("/category/")[-1].rstrip("/")
-                        if cat_name and cat_name not in categories:
-                            categories.append(cat_name)
-                    elif isinstance(text, str) and text and text not in ["News", "Home"]:
-                        # Direct category text in breadcrumb
-                        if text not in categories:
-                            categories.append(text)
+            # Method 1: Breadcrumb navigation (most reliable for hierarchy)
+            # Look for breadcrumb in header: "The Builder's Daily > Policy"
+            breadcrumb_container = soup.select_one("header .flex.flex-row.items-center.font-acumin.gap-2")
+            if breadcrumb_container:
+                breadcrumb_links = breadcrumb_container.find_all("a")
+                for link in breadcrumb_links:
+                    if isinstance(link, Tag):
+                        href = link.get("href", "")
+                        text = link.get_text(strip=True)
+                        if isinstance(href, str) and "/category/" in href:
+                            # Extract category from URL path
+                            # e.g., "/category/the-builders-daily/tbd-policy/" -> "tbd-policy"
+                            path_parts = href.split("/category/")[-1].rstrip("/").split("/")
+                            if path_parts:
+                                # Last part is usually the most specific category
+                                cat_name = path_parts[-1]
+                                # Clean up category name (remove "tbd-" prefix if present)
+                                if cat_name.startswith("tbd-"):
+                                    cat_name = cat_name[4:].title()
+                                elif cat_name:
+                                    # Capitalize first letter
+                                    cat_name = cat_name.replace("-", " ").title()
+                                if cat_name and cat_name not in breadcrumb_categories:
+                                    breadcrumb_categories.append(cat_name)
+                        elif isinstance(text, str) and text and text not in ["News", "Home"]:
+                            # Direct category text in breadcrumb
+                            if text not in breadcrumb_categories:
+                                breadcrumb_categories.append(text)
             
-            # Method 2: JSON-LD articleSection
-            json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
-            if json_ld and isinstance(json_ld, Tag) and json_ld.string:
-                try:
-                    json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
-                    data = json.loads(json_str)
-                    if isinstance(data, dict) and "@graph" in data:
-                        for item in data["@graph"]:
-                            if item.get("@type") == "Article" and "articleSection" in item:
-                                sections = item["articleSection"]
-                                if isinstance(sections, list):
-                                    for section in sections:
-                                        if isinstance(section, str) and section and section not in categories:
-                                            categories.append(section)
-                                elif isinstance(sections, str) and sections not in categories:
-                                    categories.append(sections)
-                except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
-                    pass
-            
-            # Method 3: Meta tags
-            meta_section = soup.find("meta", property="article:section")
-            if meta_section and isinstance(meta_section, Tag):
-                section_content = meta_section.get("content", "")
-                if isinstance(section_content, str) and section_content:
-                    # Can be comma-separated: "Mortgage, Technology"
-                    for section in section_content.split(","):
-                        section = section.strip()
-                        if section and section not in categories:
-                            categories.append(section)
-            
-            # Method 4: URL path (fallback)
-            if not categories:
-                parsed_url = urlparse(url)
-                path_parts = parsed_url.path.split("/")
-                if "category" in path_parts:
-                    cat_index = path_parts.index("category")
-                    if cat_index + 1 < len(path_parts):
-                        cat_name = path_parts[cat_index + 1]
-                        if cat_name and cat_name not in categories:
-                            categories.append(cat_name)
-            
-            # Determine primary and secondary categories
-            if categories:
-                primary_category = categories[0]
-                secondary_categories = categories[1:] if len(categories) > 1 else []
+            # If breadcrumb found, use it (last item is primary, earlier items are secondary)
+            if breadcrumb_categories:
+                # Last category in breadcrumb is the most specific (primary)
+                primary_category = breadcrumb_categories[-1]
+                secondary_categories = breadcrumb_categories[:-1] if len(breadcrumb_categories) > 1 else []
+                categories = breadcrumb_categories
+            else:
+                # Method 2: Header category links (alternative breadcrumb location)
+                header_links = soup.select("header .text-14.font-acumin a")
+                for link in header_links:
+                    if isinstance(link, Tag):
+                        href = link.get("href", "")
+                        text = link.get_text(strip=True)
+                        if isinstance(href, str) and "/category/" in href:
+                            path_parts = href.split("/category/")[-1].rstrip("/").split("/")
+                            if path_parts:
+                                cat_name = path_parts[-1]
+                                if cat_name.startswith("tbd-"):
+                                    cat_name = cat_name[4:].title()
+                                elif cat_name:
+                                    cat_name = cat_name.replace("-", " ").title()
+                                if cat_name and cat_name not in categories:
+                                    categories.append(cat_name)
+                        elif isinstance(text, str) and text and text not in ["News", "Home"]:
+                            if text not in categories:
+                                categories.append(text)
+                
+                # Method 3: JSON-LD articleSection
+                if not categories:
+                    json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
+                    if json_ld and isinstance(json_ld, Tag) and json_ld.string:
+                        try:
+                            json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
+                            data = json.loads(json_str)
+                            if isinstance(data, dict) and "@graph" in data:
+                                for item in data["@graph"]:
+                                    if item.get("@type") == "Article" and "articleSection" in item:
+                                        sections = item["articleSection"]
+                                        if isinstance(sections, list):
+                                            for section in sections:
+                                                if isinstance(section, str) and section and section not in categories:
+                                                    categories.append(section)
+                                        elif isinstance(sections, str) and sections not in categories:
+                                            categories.append(sections)
+                        except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+                            pass
+                
+                # Method 4: Meta tags
+                if not categories:
+                    meta_section = soup.find("meta", property="article:section")
+                    if meta_section and isinstance(meta_section, Tag):
+                        section_content = meta_section.get("content", "")
+                        if isinstance(section_content, str) and section_content:
+                            # Can be comma-separated: "Policy, The Builder's Daily"
+                            for section in section_content.split(","):
+                                section = section.strip()
+                                if section and section not in categories:
+                                    categories.append(section)
+                
+                # Method 5: URL path (fallback)
+                if not categories:
+                    parsed_url = urlparse(url)
+                    path_parts = parsed_url.path.split("/")
+                    if "category" in path_parts:
+                        cat_index = path_parts.index("category")
+                        if cat_index + 1 < len(path_parts):
+                            cat_name = path_parts[cat_index + 1]
+                            if cat_name and cat_name not in categories:
+                                categories.append(cat_name)
+                
+                # Determine primary and secondary categories
+                # For non-breadcrumb sources, first item is primary
+                if categories:
+                    primary_category = categories[0]
+                    secondary_categories = categories[1:] if len(categories) > 1 else []
             
             # Legacy category field (for backward compatibility)
             category = primary_category
+
+            # ===== ARTICLE SUMMARY EXTRACTION =====
+            article_summary = None
+            # Look for article summary section
+            summary_section = (
+                soup.select_one(".pb-6.mb-10.border-b p") or
+                soup.select_one("div.article-body .pb-6 p") or
+                soup.find("h2", string=re.compile("Article Summary", re.I))
+            )
+            if summary_section and isinstance(summary_section, Tag):
+                # If we found the h2, get the next p tag
+                if summary_section.name == "h2":
+                    next_p = summary_section.find_next_sibling("p")
+                    if next_p and isinstance(next_p, Tag):
+                        summary_text = next_p.get_text(strip=True)
+                        # Remove "AI Summary" suffix if present
+                        summary_text = re.sub(r'\s*AI Summary\s*$', '', summary_text, flags=re.I)
+                        if summary_text:
+                            article_summary = summary_text
+                else:
+                    # Direct p tag found
+                    summary_text = summary_section.get_text(strip=True)
+                    # Remove "AI Summary" suffix if present
+                    summary_text = re.sub(r'\s*AI Summary\s*$', '', summary_text, flags=re.I)
+                    if summary_text:
+                        article_summary = summary_text
+            
+            # Fallback: Try meta description
+            if not article_summary:
+                meta_desc = soup.find("meta", attrs={"name": "description"})
+                if meta_desc and isinstance(meta_desc, Tag):
+                    desc_content = meta_desc.get("content", "")
+                    if isinstance(desc_content, str) and desc_content:
+                        article_summary = desc_content.strip()
 
             # ===== CONTENT EXTRACTION =====
             # Extract full article content including membership-gated content
@@ -951,14 +1083,16 @@ class HousingWireScraper(BaseScraper):
                            url, len(content), len(content_paragraphs))
 
             # ===== SUMMARY/EXCERPT EXTRACTION =====
-            summary: Optional[str] = None
+            # Use the article_summary we extracted earlier, or fallback to other sources
+            summary: Optional[str] = article_summary
             
-            # Try meta description first
-            summary_elem = soup.find("meta", attrs={"name": "description"})
-            if summary_elem and isinstance(summary_elem, Tag):
-                content_val = summary_elem.get("content", "")
-                if isinstance(content_val, str):
-                    summary = content_val.strip()
+            # Fallback to meta description if article_summary not found
+            if not summary:
+                summary_elem = soup.find("meta", attrs={"name": "description"})
+                if summary_elem and isinstance(summary_elem, Tag):
+                    content_val = summary_elem.get("content", "")
+                    if isinstance(content_val, str):
+                        summary = content_val.strip()
             
             # Fallback to og:description
             if not summary:
@@ -967,12 +1101,6 @@ class HousingWireScraper(BaseScraper):
                     content_val = og_desc.get("content", "")
                     if isinstance(content_val, str):
                         summary = content_val.strip()
-            
-            # Fallback to article summary section
-            if not summary:
-                summary_elem = soup.select_one("div.pb-6.mb-10 p")
-                if summary_elem and isinstance(summary_elem, Tag):
-                    summary = summary_elem.get_text(strip=True)
             
             # Fallback to first paragraph of content
             if not summary and content_paragraphs:
@@ -1040,10 +1168,12 @@ class HousingWireScraper(BaseScraper):
                 "author_link": author_link,
                 "author_bio": author_bio,
                 "author_role": author_role,
+                "author_image_url": author_image_url,
                 "primary_category": primary_category,
                 "secondary_categories": secondary_categories,
                 "all_categories": categories,
                 "content_paragraph_count": len(content_paragraphs),
+                "article_summary": article_summary,
             }
 
             return ScraperResult(

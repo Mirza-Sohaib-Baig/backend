@@ -75,3 +75,4 @@ backend/
 └── reggors-scrapper/      # Legacy scraper (consider archiving)
 ```
 
+

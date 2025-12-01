@@ -490,6 +490,7 @@ class HousingWireArticle(Base):
     # Enhanced metadata fields
     author_link = Column(String(500), nullable=True)  # URL to author page
     author_bio = Column(Text, nullable=True)  # Author biography
+    author_image_url = Column(String(1000), nullable=True)  # URL to author profile image
     primary_category = Column(String(100), nullable=True, index=True)  # Primary category
     secondary_categories = Column(JSON, nullable=True)  # Array of secondary categories
     article_metadata = Column(JSON, nullable=True)  # Additional metadata (author_role, all_categories, content_paragraph_count, etc.)

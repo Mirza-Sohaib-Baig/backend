@@ -19,7 +19,7 @@ import sys
 import os
 from rq import Worker, Queue, Connection
 from rq.worker import SimpleWorker
-from app.rq_config import get_redis_connection
+from app.rq_config import get_redis_connection, get_queue_map
 from app.core.logging_config import get_logger
 from app.core.config import settings
 
@@ -36,20 +36,20 @@ else:
 def start_worker(queue_names=None):
     """Start an RQ worker"""
     try:
-        # Initialize queues
-        queues = initialize_queues()
+        # Get queues (will initialize if needed)
+        queues = get_queue_map()
         
         # Determine which queues to listen to
         if queue_names:
             # Listen to specific queues
-            worker_queues = [queues[name] for name in queue_names if name in queues]
+            worker_queues = [queues[name] for name in queue_names if name in queues and queues[name] is not None]
             if not worker_queues:
                 logger.error(f"No valid queues found: {queue_names}")
                 logger.info(f"Available queues: {list(queues.keys())}")
                 return
         else:
             # Listen to all queues
-            worker_queues = list(queues.values())
+            worker_queues = [q for q in queues.values() if q is not None]
         
         logger.info(f"Starting RQ worker for queues: {[q.name for q in worker_queues]}")
         
