@@ -77,23 +77,39 @@ def get_queue(queue_name: str) -> Queue:
 
 def initialize_queues():
     """Initialize all queues"""
-    global QUEUE_MAP
+    global QUEUE_MAP, fannie_mae_queue, housingwire_queue, reggora_queue, default_queue
     
-    conn = get_redis_connection()
-    
-    fannie_mae_queue = Queue('fannie_mae', connection=conn)
-    housingwire_queue = Queue('housingwire', connection=conn)
-    reggora_queue = Queue('reggora', connection=conn)
-    default_queue = Queue('default', connection=conn)
-    
-    QUEUE_MAP = {
-        'fannie_mae': fannie_mae_queue,
-        'housingwire': housingwire_queue,
-        'reggora': reggora_queue,
-        'default': default_queue,
-    }
-    
-    logger.info("RQ queues initialized")
+    try:
+        conn = get_redis_connection()
+        
+        # Create queue instances and update global variables
+        fannie_mae_queue = Queue('fannie_mae', connection=conn)
+        housingwire_queue = Queue('housingwire', connection=conn)
+        reggora_queue = Queue('reggora', connection=conn)
+        default_queue = Queue('default', connection=conn)
+        
+        # Update QUEUE_MAP in-place to maintain references from other modules
+        QUEUE_MAP.clear()
+        QUEUE_MAP.update({
+            'fannie_mae': fannie_mae_queue,
+            'housingwire': housingwire_queue,
+            'reggora': reggora_queue,
+            'default': default_queue,
+        })
+        
+        logger.info(f"RQ queues initialized: {list(QUEUE_MAP.keys())}")
+        return QUEUE_MAP
+    except Exception as e:
+        logger.error(f"Failed to initialize RQ queues: {e}", exc_info=True)
+        # Clear map to avoid KeyError issues
+        QUEUE_MAP.clear()
+        raise
+
+
+def get_queue_map() -> Dict[str, Optional[Queue]]:
+    """Get the queue map, initializing if necessary"""
+    if not QUEUE_MAP:
+        initialize_queues()
     return QUEUE_MAP
 
 

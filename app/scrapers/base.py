@@ -31,7 +31,9 @@ class BaseScraper(ABC):
         """Initialize scraper with configuration"""
         self.config = config or {}
         self.delay = self.config.get("delay", 1.0)
-        self.timeout = self.config.get("timeout", 30)
+        # Use SCRAPER_TIMEOUT from settings if not specified in config
+        from app.core.config import settings
+        self.timeout = self.config.get("timeout", settings.SCRAPER_TIMEOUT)
 
     @abstractmethod
     def get_name(self) -> str:

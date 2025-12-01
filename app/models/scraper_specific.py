@@ -486,6 +486,13 @@ class HousingWireArticle(Base):
     scraped_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     is_active = Column(Boolean, default=True)
+    
+    # Enhanced metadata fields
+    author_link = Column(String(500), nullable=True)  # URL to author page
+    author_bio = Column(Text, nullable=True)  # Author biography
+    primary_category = Column(String(100), nullable=True, index=True)  # Primary category
+    secondary_categories = Column(JSON, nullable=True)  # Array of secondary categories
+    article_metadata = Column(JSON, nullable=True)  # Additional metadata (author_role, all_categories, content_paragraph_count, etc.)
 
     # Relationships
     tags = relationship("HousingWireTag", secondary=housingwire_article_tags, back_populates="articles")
@@ -493,6 +500,7 @@ class HousingWireArticle(Base):
     __table_args__ = (
         Index("idx_housingwire_articles_category", "category"),
         Index("idx_housingwire_articles_published_date", "published_date"),
+        Index("idx_housingwire_articles_primary_category", "primary_category"),
     )
 
 

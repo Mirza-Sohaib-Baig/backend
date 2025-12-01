@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     REDIS_PORT: int = Field(default=6379, env="REDIS_PORT")
     REDIS_DB: int = Field(default=0, env="REDIS_DB")
     REDIS_PASSWORD: Optional[str] = Field(default=None, env="REDIS_PASSWORD")
+    RQ_RESULT_TTL: int = Field(default=3600, env="RQ_RESULT_TTL")  # Keep results for 1 hour (default RQ is 500 seconds)
 
     # Scraper settings
     DEFAULT_SCRAPER_DELAY: float = Field(default=1.0, env="DEFAULT_SCRAPER_DELAY")
@@ -154,6 +155,20 @@ class Settings(BaseSettings):
     HOUSINGWIRE_TOKEN_URL: Optional[str] = Field(default=None, env="HOUSINGWIRE_TOKEN_URL")
     HOUSINGWIRE_EMAIL: Optional[str] = Field(default=None, env="HOUSINGWIRE_EMAIL")
     HOUSINGWIRE_TOKEN: Optional[str] = Field(default=None, env="HOUSINGWIRE_TOKEN")
+    
+    # HousingWire scheduler settings
+    HOUSINGWIRE_JOB_ENQUEUE_DELAY: int = Field(
+        default=120, 
+        env="HOUSINGWIRE_JOB_ENQUEUE_DELAY",
+        description="Delay in seconds between enqueuing multiple HousingWire jobs to avoid rate limiting"
+    )
+    
+    # General scheduler job enqueue delays
+    DEFAULT_JOB_ENQUEUE_DELAY: int = Field(
+        default=5,
+        env="DEFAULT_JOB_ENQUEUE_DELAY",
+        description="Default delay in seconds between enqueuing multiple jobs of the same scraper type"
+    )
     
     def get_scraper_delay(self, scraper_type: str) -> float:
         """Get delay for a specific scraper type"""

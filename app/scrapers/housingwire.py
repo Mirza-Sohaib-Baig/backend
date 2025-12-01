@@ -3,6 +3,7 @@ Native HousingWire scraper implementation
 Uses unified database connection and saves to scraper-specific tables
 """
 
+import json
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -46,33 +47,92 @@ class HousingWireScraper(BaseScraper):
             }
         )
         self._urls_cache: Optional[List[str]] = None
+        self._auth: Optional[Any] = None  # Store auth object for session saving
         
         # Set up authentication if credentials are provided
         self._setup_authentication()
     
     def _setup_authentication(self):
-        """Set up authentication for HousingWire"""
+        """Set up authentication for HousingWire - follows independent scraper pattern"""
         session_file = settings.HOUSINGWIRE_SESSION_FILE
         token_url = settings.HOUSINGWIRE_TOKEN_URL
         email = settings.HOUSINGWIRE_EMAIL
         token = settings.HOUSINGWIRE_TOKEN
         
-        # Only set up authentication if at least one method is configured
-        if session_file or token_url or (email and token):
-            logger.info("Setting up HousingWire authentication...")
-            auth = setup_authentication(
-                session=self.session,
-                session_file=session_file,
-                token_url=token_url,
-                email=email,
-                token=token
-            )
-            if auth.is_authenticated:
-                logger.info("HousingWire authentication successful")
-            else:
-                logger.warning("HousingWire authentication failed, proceeding without authentication")
+        # Determine authentication method (priority-based like independent scraper)
+        auth_method = self._get_auth_method(session_file, token_url, email, token)
+        
+        if auth_method == "none":
+            logger.debug("No HousingWire authentication credentials found - proceeding without login")
+            return
+        
+        logger.info("Setting up HousingWire authentication using method: %s", auth_method)
+        
+        # Set up authentication
+        self._auth = setup_authentication(
+            session=self.session,
+            session_file=session_file,
+            token_url=token_url,
+            email=email,
+            token=token
+        )
+        
+        if self._auth.is_authenticated:
+            logger.info("HousingWire authentication successful")
+            # Don't refresh session at initialization - cookies from session file are already valid
+            # Refresh will happen after scraping completes to update cookies for next job
+            # This avoids unnecessary network requests and rate limiting
         else:
-            logger.debug("No HousingWire authentication credentials provided, proceeding without authentication")
+            logger.warning("HousingWire authentication failed, proceeding without authentication")
+    
+    def _get_auth_method(self, session_file: Optional[str], token_url: Optional[str], 
+                        email: Optional[str], token: Optional[str]) -> str:
+        """
+        Determine which authentication method to use (matches independent scraper logic)
+        Priority: session_file > token_url > email_token > none
+        """
+        import os
+        # First check if we have a valid session file
+        if session_file and os.path.exists(session_file):
+            return "session_file"
+        # Then check other authentication methods
+        elif token_url:
+            return "token_url"
+        elif email and token:
+            return "email_token"
+        else:
+            return "none"
+    
+    def save_session(self, refresh_before_save: bool = True):
+        """
+        Save authentication session at end of scraping (matches independent scraper pattern)
+        Refreshes cookies before saving so other jobs get updated cookies
+        
+        Args:
+            refresh_before_save: If True, refresh cookies by visiting homepage before saving
+                                This ensures other jobs get the latest cookies
+        """
+        if self._auth and self._auth.is_authenticated:
+            session_file = settings.HOUSINGWIRE_SESSION_FILE or "session.txt"
+            if self._auth.save_session(session_file, refresh_before_save=refresh_before_save):
+                logger.info("Updated HousingWire session saved to %s (cookies refreshed: %s)", 
+                           session_file, refresh_before_save)
+            else:
+                logger.warning("Failed to save updated HousingWire session")
+    
+    def refresh_session(self):
+        """Refresh authentication session to update cookies for other jobs"""
+        if self._auth and self._auth.is_authenticated:
+            logger.info("Refreshing HousingWire session to update cookies...")
+            if self._auth.refresh_session():
+                # Save refreshed session immediately
+                session_file = settings.HOUSINGWIRE_SESSION_FILE or "session.txt"
+                if self._auth.save_session(session_file, refresh_before_save=False):
+                    logger.info("Refreshed HousingWire session saved to %s", session_file)
+                else:
+                    logger.warning("Failed to save refreshed HousingWire session")
+            else:
+                logger.warning("Failed to refresh HousingWire session")
 
     def get_name(self) -> str:
         """Get scraper name"""
@@ -117,89 +177,233 @@ class HousingWireScraper(BaseScraper):
         """Fetch URLs from HousingWire sitemap and store in database"""
         db = SessionLocal()
         try:
+            # FIRST: Check if we have cached URLs - prefer using cache to avoid rate limiting
+            cached_urls = db.query(HousingWireSitemapUrl.page_url).all()
+            if cached_urls:
+                logger.info("Found %d cached URLs in database, using cache to avoid rate limiting", len(cached_urls))
+                # Return cached URLs immediately - don't try to fetch sitemap if we have cache
+                # This prevents rate limiting issues
+                return [url[0] for url in cached_urls]
+            
+            # Only fetch sitemap if we have NO cached URLs
+            logger.warning("No cached URLs found in database, attempting to fetch sitemap (this may hit rate limits)...")
+            
             all_urls_data = []
+
+            # Use Redis lock to ensure only one HousingWire job fetches sitemap at a time
+            # This prevents multiple jobs from hitting rate limits simultaneously
+            from app.rq_config import get_redis_connection
+            import random
+            from datetime import datetime, timezone
+            
+            redis_conn = get_redis_connection()
+            lock_key = "housingwire:sitemap_fetch_lock"
+            lock_timeout = 300  # 5 minutes max lock time
+            
+            # Check if another job recently fetched (within last 10 minutes)
+            # If so, wait a bit and use their cache
+            last_fetch_key = "housingwire:sitemap_last_fetch"
+            last_fetch_time_raw = redis_conn.get(last_fetch_key)
+            if last_fetch_time_raw:
+                try:
+                    # Handle bytes or string
+                    if isinstance(last_fetch_time_raw, bytes):
+                        last_fetch_time_str = last_fetch_time_raw.decode('utf-8')
+                    else:
+                        last_fetch_time_str = str(last_fetch_time_raw)
+                    last_fetch = datetime.fromtimestamp(float(last_fetch_time_str), tz=timezone.utc)
+                    time_since_fetch = (datetime.now(timezone.utc) - last_fetch).total_seconds()
+                    if time_since_fetch < 600:  # Less than 10 minutes ago
+                        logger.info("Another job fetched sitemap %d seconds ago, waiting and using cache...", int(time_since_fetch))
+                        # Wait a bit for cache to be populated
+                        time.sleep(30)
+                        # Try cache again
+                        cached_urls = db.query(HousingWireSitemapUrl.page_url).all()
+                        if cached_urls:
+                            logger.info("Using %d cached URLs from database (populated by another job)", len(cached_urls))
+                            return [url[0] for url in cached_urls]
+                except (ValueError, TypeError, AttributeError):
+                    pass  # Invalid timestamp, continue with fetch
+            
+            # Try to acquire lock with random jitter to spread out requests
+            max_wait = 60  # Maximum wait time in seconds (1 minute)
+            wait_interval = 10  # Check every 10 seconds
+            waited = 0
+            lock_acquired = False
+            
+            while waited < max_wait:
+                # Try to acquire lock (set if not exists)
+                # set() with nx=True returns True if key was set, False if key already exists
+                lock_acquired = bool(redis_conn.set(lock_key, "locked", nx=True, ex=lock_timeout))
+                if lock_acquired:
+                    logger.info("Acquired sitemap fetch lock, proceeding with sitemap fetch...")
+                    # Add random jitter (30-60 seconds) to spread out requests even with lock
+                    jitter = random.randint(30, 60)
+                    logger.info(f"Waiting {jitter} seconds (random jitter) before fetching sitemap...")
+                    time.sleep(jitter)
+                    break
+                else:
+                    # Lock is held by another job, wait and retry
+                    logger.info(f"Sitemap fetch lock is held by another job, waiting {wait_interval}s... (waited {waited}s/{max_wait}s)")
+                    time.sleep(wait_interval)
+                    waited += wait_interval
+                    # Check cache again - another job might have populated it
+                    cached_urls = db.query(HousingWireSitemapUrl.page_url).all()
+                    if cached_urls:
+                        logger.info("Found %d cached URLs while waiting for lock, using cache instead", len(cached_urls))
+                        return [url[0] for url in cached_urls]
+            
+            if not lock_acquired:
+                logger.warning("Could not acquire sitemap fetch lock after %d seconds, using cached URLs from database", max_wait)
+                # Fall back to cached URLs
+                cached_urls = db.query(HousingWireSitemapUrl.page_url).all()
+                if cached_urls:
+                    logger.info("Using %d cached URLs from database", len(cached_urls))
+                    return [url[0] for url in cached_urls]
+                else:
+                    logger.error("No cached URLs available in database and could not fetch sitemap")
+                    return []
 
             try:
                 # Get sitemap URLs from index
                 sitemap_urls = self._get_sitemap_urls(self.sitemap_index_url)
                 if not sitemap_urls:
-                    logger.warning("No sitemaps found in index")
+                    logger.warning("No sitemaps found in index, using cached URLs from database")
                     # Try to get URLs from database cache
                     cached_urls = db.query(HousingWireSitemapUrl.page_url).all()
-                    return [url[0] for url in cached_urls]
+                    if cached_urls:
+                        logger.info("Using %d cached URLs from database", len(cached_urls))
+                        return [url[0] for url in cached_urls]
+                    else:
+                        logger.error("No sitemaps found and no cached URLs available")
+                        return []
 
                 # Filter for post sitemaps
                 post_sitemaps = [url for url in sitemap_urls if "post-sitemap" in url]
                 logger.info("Found %d post sitemaps", len(post_sitemaps))
 
                 # Fetch URLs from each post sitemap
-                for sitemap_url in post_sitemaps:
+                for idx, sitemap_url in enumerate(post_sitemaps):
                     try:
                         urls_data = self._get_urls_from_sitemap(sitemap_url)
-                        for url_data in urls_data:
-                            if url_data.get("url"):
-                                all_urls_data.append(
-                                    (
-                                        url_data["url"],
-                                        sitemap_url,
-                                        url_data.get("lastmod"),
+                        if urls_data:
+                            for url_data in urls_data:
+                                if url_data.get("url"):
+                                    all_urls_data.append(
+                                        (
+                                            url_data["url"],
+                                            sitemap_url,
+                                            url_data.get("lastmod"),
+                                        )
                                     )
-                                )
-                        logger.info(
-                            "Fetched %d URLs from %s", len(urls_data), sitemap_url
-                        )
-                        time.sleep(1)  # Delay between sitemaps
+                            logger.info(
+                                "Fetched %d URLs from %s", len(urls_data), sitemap_url
+                            )
+                        else:
+                            logger.warning("No URLs fetched from %s (may have been rate limited)", sitemap_url)
+                        
+                        # Increased delay between sitemaps to avoid rate limiting
+                        # Longer delay every 10 sitemaps to give server a break
+                        if (idx + 1) % 10 == 0:
+                            logger.info("Processed %d sitemaps, taking longer break...", idx + 1)
+                            time.sleep(10)  # Longer break every 10 sitemaps
+                        else:
+                            time.sleep(3)  # Increased from 1s to 3s between sitemaps
                     except requests.RequestException as e:
                         logger.error("Error fetching sitemap %s: %s", sitemap_url, e)
+                        # Continue with next sitemap instead of failing completely
+                        time.sleep(5)  # Wait before trying next sitemap
 
             except requests.RequestException as e:
                 logger.error("Error fetching sitemap index: %s", e)
                 # Try to get URLs from database cache
+                logger.info("Falling back to cached URLs from database...")
                 cached_urls = db.query(HousingWireSitemapUrl.page_url).all()
-                return [url[0] for url in cached_urls]
+                if cached_urls:
+                    logger.info("Using %d cached URLs from database after sitemap fetch error", len(cached_urls))
+                    return [url[0] for url in cached_urls]
+                else:
+                    logger.error("No cached URLs available in database")
+                    return []
 
             # Store URLs in database
+            # First, get all existing URLs in a single query for efficiency
+            existing_urls = set(
+                url[0] for url in db.query(HousingWireSitemapUrl.page_url).all()
+            )
+            
             stored_count = 0
+            from sqlalchemy.exc import IntegrityError
+            
             for page_url, sitemap_url, lastmod in all_urls_data:
+                # Skip if already exists (check in-memory set first for speed)
+                if page_url in existing_urls:
+                    continue
+                    
                 try:
-                    # Check if already exists
-                    existing = (
-                        db.query(HousingWireSitemapUrl)
-                        .filter(HousingWireSitemapUrl.page_url == page_url)
-                        .first()
+                    lastmod_dt = None
+                    if lastmod:
+                        try:
+                            lastmod_dt = date_parser.parse(lastmod)
+                        except (ValueError, TypeError):
+                            pass
+
+                    sitemap_entry = HousingWireSitemapUrl(
+                        sitemap_url=sitemap_url,
+                        page_url=page_url,
+                        last_modified=lastmod_dt,
                     )
-
-                    if not existing:
-                        lastmod_dt = None
-                        if lastmod:
-                            try:
-                                lastmod_dt = date_parser.parse(lastmod)
-                            except (ValueError, TypeError):
-                                pass
-
-                        sitemap_entry = HousingWireSitemapUrl(
-                            sitemap_url=sitemap_url,
-                            page_url=page_url,
-                            last_modified=lastmod_dt,
-                        )
-                        db.add(sitemap_entry)
-                        stored_count += 1
+                    db.add(sitemap_entry)
+                    stored_count += 1
+                    # Add to set to avoid duplicates in same batch
+                    existing_urls.add(page_url)
+                except IntegrityError:
+                    # Handle race condition: another process inserted this URL
+                    db.rollback()
+                    # Re-query to get updated set
+                    existing_urls = set(
+                        url[0] for url in db.query(HousingWireSitemapUrl.page_url).all()
+                    )
+                    logger.debug("Duplicate URL detected (race condition): %s", page_url)
+                    continue
                 except Exception as e:
                     logger.error("Error storing sitemap URL %s: %s", page_url, e)
                     db.rollback()
-                    raise  # Re-raise to fail fast if table doesn't exist
+                    # Continue with next URL instead of failing completely
+                    continue
 
-            db.commit()
-            logger.info("Stored %d new sitemap URLs in database", stored_count)
+            try:
+                db.commit()
+                logger.info("Stored %d new sitemap URLs in database", stored_count)
+            except IntegrityError as e:
+                # Final safety check - if commit fails due to duplicates, rollback and continue
+                db.rollback()
+                logger.warning("Commit failed due to duplicate URLs (race condition), continuing with existing data: %s", str(e))
 
             # Get all URLs from database (including previously stored ones)
             all_stored_urls = db.query(HousingWireSitemapUrl.page_url).all()
             unique_urls = [url[0] for url in all_stored_urls]
             logger.info("Retrieved %d URLs from database cache", len(unique_urls))
 
+            # Mark that we successfully fetched sitemap (for other jobs to know)
+            try:
+                from app.rq_config import get_redis_connection
+                redis_conn = get_redis_connection()
+                redis_conn.set("housingwire:sitemap_last_fetch", datetime.now(timezone.utc).timestamp(), ex=3600)  # Expire after 1 hour
+            except Exception as e:
+                logger.warning("Failed to update last fetch timestamp: %s", e)
+
             logger.info("Total URLs in database: %d", len(unique_urls))
             return unique_urls
         finally:
+            # Release the lock when done
+            try:
+                from app.rq_config import get_redis_connection
+                redis_conn = get_redis_connection()
+                redis_conn.delete("housingwire:sitemap_fetch_lock")
+                logger.debug("Released sitemap fetch lock")
+            except Exception as e:
+                logger.warning("Failed to release sitemap fetch lock: %s", e)
             db.close()
 
     def _filter_already_scraped(self, urls: List[str]) -> List[str]:
@@ -222,12 +426,12 @@ class HousingWireScraper(BaseScraper):
             db.close()
 
     def _get_sitemap_urls(
-        self, sitemap_index_url: str, max_retries: int = 3
+        self, sitemap_index_url: str, max_retries: int = 5
     ) -> List[str]:
-        """Get sitemap URLs from sitemap index"""
+        """Get sitemap URLs from sitemap index with improved rate limiting"""
         for attempt in range(max_retries):
             try:
-                response = self.session.get(sitemap_index_url, timeout=30)
+                response = self.session.get(sitemap_index_url, timeout=self.timeout)
                 response.raise_for_status()
 
                 root = ET.fromstring(response.content)
@@ -239,6 +443,55 @@ class HousingWireScraper(BaseScraper):
                         sitemap_urls.append(loc.text)
 
                 return sitemap_urls
+            except requests.exceptions.HTTPError as e:
+                # Special handling for 429 (Too Many Requests)
+                if e.response and e.response.status_code == 429:
+                    retry_after = e.response.headers.get("Retry-After")
+                    if retry_after:
+                        try:
+                            wait_time = int(retry_after)
+                            logger.warning(
+                                "Rate limited (429) for sitemap index. Retry-After: %d seconds. "
+                                "Attempt %d/%d",
+                                wait_time, attempt + 1, max_retries
+                            )
+                        except ValueError:
+                            wait_time = min(60 * (2 ** attempt), 300)  # Cap at 5 minutes
+                            logger.warning(
+                                "Rate limited (429) for sitemap index. Waiting %d seconds. "
+                                "Attempt %d/%d",
+                                wait_time, attempt + 1, max_retries
+                            )
+                    else:
+                        # Exponential backoff for 429: 60s, 120s, 240s, 300s, 300s
+                        wait_time = min(60 * (2 ** attempt), 300)  # Cap at 5 minutes
+                        logger.warning(
+                            "Rate limited (429) for sitemap index. Waiting %d seconds. "
+                            "Attempt %d/%d",
+                            wait_time, attempt + 1, max_retries
+                        )
+                    
+                    if attempt < max_retries - 1:
+                        time.sleep(wait_time)
+                        continue
+                    else:
+                        logger.error(
+                            "Failed to fetch sitemap index after %d attempts due to rate limiting",
+                            max_retries
+                        )
+                        return []
+                else:
+                    logger.warning(
+                        "Attempt %d failed for sitemap index: %s", attempt + 1, e
+                    )
+                    if attempt < max_retries - 1:
+                        wait_time = (attempt + 1) * 5
+                        time.sleep(wait_time)
+                    else:
+                        logger.error(
+                            "Failed to fetch sitemap index after %d attempts", max_retries
+                        )
+                        return []
             except requests.RequestException as e:
                 logger.warning(
                     "Attempt %d failed for sitemap index: %s", attempt + 1, e
@@ -256,10 +509,10 @@ class HousingWireScraper(BaseScraper):
     def _get_urls_from_sitemap(
         self, sitemap_url: str, max_retries: int = 3
     ) -> List[Dict[str, Any]]:
-        """Get URLs from a single sitemap"""
+        """Get URLs from a single sitemap with improved rate limiting"""
         for attempt in range(max_retries):
             try:
-                response = self.session.get(sitemap_url, timeout=30)
+                response = self.session.get(sitemap_url, timeout=self.timeout)
                 response.raise_for_status()
 
                 root = ET.fromstring(response.content)
@@ -279,6 +532,61 @@ class HousingWireScraper(BaseScraper):
                     urls.append(url_data)
 
                 return urls
+            except requests.exceptions.HTTPError as e:
+                # Special handling for 429 (Too Many Requests)
+                if e.response and e.response.status_code == 429:
+                    # Check for Retry-After header
+                    retry_after = e.response.headers.get("Retry-After")
+                    if retry_after:
+                        try:
+                            wait_time = int(retry_after)
+                            logger.warning(
+                                "Rate limited (429) for sitemap %s. Retry-After: %d seconds. "
+                                "Attempt %d/%d",
+                                sitemap_url, wait_time, attempt + 1, max_retries
+                            )
+                        except ValueError:
+                            # If Retry-After is not a number, use exponential backoff
+                            wait_time = min(60 * (2 ** attempt), 300)  # Cap at 5 minutes
+                            logger.warning(
+                                "Rate limited (429) for sitemap %s. Waiting %d seconds. "
+                                "Attempt %d/%d",
+                                sitemap_url, wait_time, attempt + 1, max_retries
+                            )
+                    else:
+                        # Exponential backoff for 429: 30s, 60s, 120s
+                        wait_time = min(30 * (2 ** attempt), 300)  # Cap at 5 minutes
+                        logger.warning(
+                            "Rate limited (429) for sitemap %s. Waiting %d seconds. "
+                            "Attempt %d/%d",
+                            sitemap_url, wait_time, attempt + 1, max_retries
+                        )
+                    
+                    if attempt < max_retries - 1:
+                        time.sleep(wait_time)
+                        continue
+                    else:
+                        logger.error(
+                            "Failed to fetch sitemap %s after %d attempts due to rate limiting. "
+                            "Skipping this sitemap.",
+                            sitemap_url, max_retries
+                        )
+                        return []  # Return empty list instead of failing
+                else:
+                    # Other HTTP errors
+                    logger.warning(
+                        "Attempt %d failed for sitemap %s: %s", attempt + 1, sitemap_url, e
+                    )
+                    if attempt < max_retries - 1:
+                        wait_time = (attempt + 1) * 5
+                        time.sleep(wait_time)
+                    else:
+                        logger.error(
+                            "Failed to fetch sitemap %s after %d attempts",
+                            sitemap_url,
+                            max_retries,
+                        )
+                        return []
             except requests.RequestException as e:
                 logger.warning(
                     "Attempt %d failed for sitemap %s: %s", attempt + 1, sitemap_url, e
@@ -344,144 +652,399 @@ class HousingWireScraper(BaseScraper):
         return ScraperResult(url=url, success=False, error="Max retries exceeded")
 
     def _extract_article_data(self, url: str, soup: BeautifulSoup) -> ScraperResult:
-        """Extract article data from page"""
+        """Extract article data from page with robust selectors and fallbacks"""
         try:
-            # Extract title
-            title_elem = soup.find("h1", class_="entry-title") or soup.find("h1")
-            title = title_elem.get_text(strip=True) if title_elem else ""
-
-            # Extract author
-            author_elem = soup.find("a", class_="author") or soup.find(
-                "span", class_="author"
+            # ===== TITLE EXTRACTION =====
+            # Primary: h1 in header section
+            # Fallback: meta title, JSON-LD, og:title
+            title = ""
+            title_elem = (
+                soup.select_one("header h1") or
+                soup.find("h1", class_="entry-title") or
+                soup.find("h1")
             )
-            author = author_elem.get_text(strip=True) if author_elem else None
-
-            # Extract date
-            date_elem = soup.find("time") or soup.find("span", class_="date")
-            publication_date = None
-            if date_elem and isinstance(date_elem, Tag):
-                datetime_attr = date_elem.get("datetime")
-                if datetime_attr and isinstance(datetime_attr, str):
-                    try:
-                        publication_date = date_parser.parse(datetime_attr)
-                    except (ValueError, TypeError):
-                        pass
-                else:
-                    date_text = date_elem.get_text(strip=True)
-                    if date_text:
+            if title_elem and isinstance(title_elem, Tag):
+                title = title_elem.get_text(strip=True)
+            
+            if not title:
+                # Try meta tags
+                meta_title = soup.find("meta", property="og:title")
+                if meta_title and isinstance(meta_title, Tag):
+                    content = meta_title.get("content", "")
+                    if isinstance(content, str):
+                        title = content.strip()
+                
+                if not title:
+                    # Try JSON-LD
+                    json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
+                    if json_ld and isinstance(json_ld, Tag) and json_ld.string:
                         try:
-                            publication_date = date_parser.parse(date_text)
+                            json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
+                            data = json.loads(json_str)
+                            if isinstance(data, dict) and "@graph" in data:
+                                for item in data["@graph"]:
+                                    if item.get("@type") == "Article" and "headline" in item:
+                                        headline = item["headline"]
+                                        if isinstance(headline, str):
+                                            title = headline
+                                        break
+                        except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+                            pass
+
+            # ===== DATE EXTRACTION =====
+            # Priority: JSON-LD datePublished > meta article:published_time > visible date text
+            publication_date = None
+            
+            # Try JSON-LD first (most reliable)
+            json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
+            if json_ld and isinstance(json_ld, Tag) and json_ld.string:
+                try:
+                    json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
+                    data = json.loads(json_str)
+                    if isinstance(data, dict) and "@graph" in data:
+                        for item in data["@graph"]:
+                            if item.get("@type") == "Article" and "datePublished" in item:
+                                date_val = item["datePublished"]
+                                if isinstance(date_val, str):
+                                    try:
+                                        publication_date = date_parser.parse(date_val)
+                                        break
+                                    except (ValueError, TypeError):
+                                        pass
+                except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+                    pass
+            
+            # Fallback to meta tags
+            if not publication_date:
+                meta_date = (
+                    soup.find("meta", property="article:published_time") or
+                    soup.find("meta", property="article:modified_time") or
+                    soup.find("meta", attrs={"name": "cXenseParse:publishtime"})
+                )
+                if meta_date and isinstance(meta_date, Tag):
+                    date_str = meta_date.get("content", "")
+                    if isinstance(date_str, str) and date_str:
+                        try:
+                            publication_date = date_parser.parse(date_str)
+                        except (ValueError, TypeError):
+                            pass
+            
+            # Fallback to visible date text in header
+            if not publication_date:
+                # Look for date pattern in header: "November 24, 2025, 10:43am"
+                header = soup.select_one("header.bg-taupe")
+                if header:
+                    date_text = header.get_text()
+                    # Try to extract date pattern
+                    date_match = re.search(
+                        r'([A-Z][a-z]+\s+\d{1,2},\s+\d{4}(?:,\s+\d{1,2}:\d{2}(?:am|pm))?)',
+                        date_text
+                    )
+                    if date_match:
+                        try:
+                            publication_date = date_parser.parse(date_match.group(1))
                         except (ValueError, TypeError):
                             pass
 
-            # Extract category from URL
-            parsed_url = urlparse(url)
-            path_parts = parsed_url.path.split("/")
-            category = None
-            if "category" in path_parts:
-                cat_index = path_parts.index("category")
-                if cat_index + 1 < len(path_parts):
-                    category = path_parts[cat_index + 1]
+            # ===== AUTHOR EXTRACTION =====
+            # Extract comprehensive author information
+            author = None
+            author_name = None
+            author_link = None
+            author_bio = None
+            author_role = None
+            
+            # Primary: author link in header
+            author_elem = (
+                soup.select_one("header .author a") or
+                soup.find("a", class_="author") or
+                soup.find("span", class_="author")
+            )
+            
+            if author_elem and isinstance(author_elem, Tag):
+                author_name = author_elem.get_text(strip=True)
+                if author_elem.name == "a":
+                    href = author_elem.get("href", "")
+                    if isinstance(href, str) and href:
+                        author_link = href
+                        if not author_link.startswith("http"):
+                            author_link = f"{self.base_url}{author_link}"
+            
+            # Fallback to JSON-LD
+            if not author_name:
+                json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
+                if json_ld and isinstance(json_ld, Tag) and json_ld.string:
+                    try:
+                        json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
+                        data = json.loads(json_str)
+                        if isinstance(data, dict) and "@graph" in data:
+                            for item in data["@graph"]:
+                                if item.get("@type") == "Person" and "name" in item:
+                                    name_val = item["name"]
+                                    if isinstance(name_val, str):
+                                        author_name = name_val
+                                    if "url" in item:
+                                        url_val = item["url"]
+                                        if isinstance(url_val, str):
+                                            author_link = url_val
+                                    if "description" in item:
+                                        desc_val = item["description"]
+                                        if isinstance(desc_val, str):
+                                            author_bio = desc_val
+                                    break
+                    except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+                        pass
+            
+            # Extract author bio from sidebar/about section
+            if not author_bio:
+                # Look for author bio in sidebar or about section
+                bio_section = (
+                    soup.select_one(".md\\:w-\\[300px\\] .flex-col span") or
+                    soup.select_one("aside .flex-col span") or
+                    soup.find("div", string=re.compile("is HousingWire"))
+                )
+                if bio_section and isinstance(bio_section, Tag):
+                    # Get parent container and extract bio text
+                    parent = bio_section.find_parent()
+                    if parent:
+                        bio_text = parent.get_text(strip=True)
+                        # Extract bio (text before "see full bio" link)
+                        bio_match = re.search(r'(.+?)(?:see full bio|$)', bio_text, re.DOTALL)
+                        if bio_match:
+                            author_bio = bio_match.group(1).strip()
+            
+            # Use author_name as the main author field
+            author = author_name
 
-            # Extract content
-            content = ""
-            content_elem = None
+            # ===== CATEGORIES EXTRACTION =====
+            # Extract primary and secondary categories from multiple sources
+            categories = []
+            primary_category = None
+            secondary_categories = []
             
-            # Try multiple selectors to find content
-            content_selectors = [
-                "div.entry-content",
-                "article .entry-content",
-                "article",
-                ".post-content",
-                ".article-content",
-                "main article",
-                "main .content",
-                "[role='article']",
-                "[itemprop='articleBody']",
-            ]
+            # Method 1: Breadcrumb navigation in header
+            breadcrumb_links = soup.select("header .text-14 a")
+            for link in breadcrumb_links:
+                if isinstance(link, Tag):
+                    href = link.get("href", "")
+                    text = link.get_text(strip=True)
+                    if isinstance(href, str) and "/category/" in href:
+                        cat_name = href.split("/category/")[-1].rstrip("/")
+                        if cat_name and cat_name not in categories:
+                            categories.append(cat_name)
+                    elif isinstance(text, str) and text and text not in ["News", "Home"]:
+                        # Direct category text in breadcrumb
+                        if text not in categories:
+                            categories.append(text)
             
-            for selector in content_selectors:
+            # Method 2: JSON-LD articleSection
+            json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
+            if json_ld and isinstance(json_ld, Tag) and json_ld.string:
                 try:
-                    content_elem = soup.select_one(selector)
-                    if content_elem and isinstance(content_elem, Tag):
-                        # Check if it has meaningful content
-                        raw_text = content_elem.get_text(strip=True)
-                        if len(raw_text) > 100:  # Minimum content length
-                            logger.debug("Found content using selector: %s (length: %d)", selector, len(raw_text))
-                            break
-                        content_elem = None
-                except (ValueError, AttributeError, KeyError, TypeError):
-                    continue
+                    json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
+                    data = json.loads(json_str)
+                    if isinstance(data, dict) and "@graph" in data:
+                        for item in data["@graph"]:
+                            if item.get("@type") == "Article" and "articleSection" in item:
+                                sections = item["articleSection"]
+                                if isinstance(sections, list):
+                                    for section in sections:
+                                        if isinstance(section, str) and section and section not in categories:
+                                            categories.append(section)
+                                elif isinstance(sections, str) and sections not in categories:
+                                    categories.append(sections)
+                except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+                    pass
             
-            # Fallback to simple find if selectors didn't work
-            if not content_elem:
-                content_elem = soup.find("div", class_="entry-content") or soup.find("article")
+            # Method 3: Meta tags
+            meta_section = soup.find("meta", property="article:section")
+            if meta_section and isinstance(meta_section, Tag):
+                section_content = meta_section.get("content", "")
+                if isinstance(section_content, str) and section_content:
+                    # Can be comma-separated: "Mortgage, Technology"
+                    for section in section_content.split(","):
+                        section = section.strip()
+                        if section and section not in categories:
+                            categories.append(section)
+            
+            # Method 4: URL path (fallback)
+            if not categories:
+                parsed_url = urlparse(url)
+                path_parts = parsed_url.path.split("/")
+                if "category" in path_parts:
+                    cat_index = path_parts.index("category")
+                    if cat_index + 1 < len(path_parts):
+                        cat_name = path_parts[cat_index + 1]
+                        if cat_name and cat_name not in categories:
+                            categories.append(cat_name)
+            
+            # Determine primary and secondary categories
+            if categories:
+                primary_category = categories[0]
+                secondary_categories = categories[1:] if len(categories) > 1 else []
+            
+            # Legacy category field (for backward compatibility)
+            category = primary_category
+
+            # ===== CONTENT EXTRACTION =====
+            # Extract full article content including membership-gated content
+            content = ""
+            content_paragraphs = []
+            
+            # Primary: entry-content div
+            content_elem = (
+                soup.select_one("div.entry-content") or
+                soup.select_one("article .entry-content") or
+                soup.select_one("div.article-body .entry-content") or
+                soup.find("article")
+            )
             
             if content_elem and isinstance(content_elem, Tag):
-                # Remove script and style elements
-                for script in content_elem.find_all(["script", "style", "nav", "header", "footer", "aside"]):
-                    if isinstance(script, Tag):
-                        script.decompose()
-                
                 # Remove unwanted elements
-                unwanted_selectors = [
-                    '.related-posts', '.social-share', '.author-box',
-                    '.newsletter', '.advertisement', '[class*="nav"]',
-                    '[class*="menu"]', '[class*="sidebar"]', '[class*="social"]',
-                    '[class*="share"]', '[class*="related"]', '[class*="comment"]',
-                    '[class*="author-box"]', '[class*="newsletter"]', '[class*="ad"]',
-                ]
-                for unwanted_selector in unwanted_selectors:
-                    try:
-                        for unwanted in content_elem.select(unwanted_selector):
-                            if isinstance(unwanted, Tag):
-                                unwanted.decompose()
-                    except (ValueError, AttributeError, KeyError, TypeError):
-                        pass
+                for unwanted in content_elem.find_all([
+                    "script", "style", "nav", "aside", 
+                    "div.jp-relatedposts", "div.post-tag-list",
+                    "div#comments", "div.comments-area",
+                    "div.how-share", "div.sharedaddy"
+                ]):
+                    if isinstance(unwanted, Tag):
+                        unwanted.decompose()
                 
-                # Extract text with proper formatting
-                content = content_elem.get_text(separator='\n', strip=True)
+                # Extract all paragraphs, preserving structure
+                paragraphs = content_elem.find_all("p")
+                for p in paragraphs:
+                    if isinstance(p, Tag):
+                        # Skip empty paragraphs
+                        text = p.get_text(strip=True)
+                        if text and len(text) > 10:  # Minimum length threshold
+                            content_paragraphs.append(text)
                 
-                # Clean up content - remove very short lines and navigation items
-                lines = content.split('\n')
-                cleaned_lines = []
-                for line in lines:
-                    line = line.strip()
-                    if (line and len(line) > 10 and
-                        not line.lower().startswith(("home", "about", "contact", "privacy", "terms")) and
-                        "©" not in line and
-                        "all rights reserved" not in line.lower()):
-                        cleaned_lines.append(line)
+                # Also check for membership-gated content
+                membership_content = content_elem.select_one("div#membership-content")
+                if membership_content and isinstance(membership_content, Tag):
+                    membership_paragraphs = membership_content.find_all("p")
+                    for p in membership_paragraphs:
+                        if isinstance(p, Tag):
+                            text = p.get_text(strip=True)
+                            if text and len(text) > 10:
+                                # Avoid duplicates
+                                if text not in content_paragraphs:
+                                    content_paragraphs.append(text)
                 
-                content = '\n'.join(cleaned_lines)
+                # If no paragraphs found, try getting all text
+                if not content_paragraphs:
+                    full_text = content_elem.get_text(separator="\n\n", strip=True)
+                    if full_text:
+                        # Split by double newlines to create paragraphs
+                        content_paragraphs = [
+                            p.strip() for p in full_text.split("\n\n") 
+                            if p.strip() and len(p.strip()) > 10
+                        ]
                 
-                if not content or len(content.strip()) == 0:
-                    logger.warning("No content extracted for URL: %s", url)
-                elif len(content.strip()) < 50:
-                    logger.warning("Content too short for URL: %s (length: %d)", url, len(content))
-                else:
-                    logger.debug("Extracted content for URL: %s (length: %d)", url, len(content))
+                # Join paragraphs
+                content = "\n\n".join(content_paragraphs)
+            
+            if not content or len(content.strip()) < 50:
+                logger.warning("No content extracted for URL: %s", url)
+            else:
+                logger.debug("Extracted content for URL: %s (length: %d, paragraphs: %d)", 
+                           url, len(content), len(content_paragraphs))
 
-            # Extract summary
-            summary_elem = soup.find("meta", attrs={"name": "description"})
+            # ===== SUMMARY/EXCERPT EXTRACTION =====
             summary: Optional[str] = None
+            
+            # Try meta description first
+            summary_elem = soup.find("meta", attrs={"name": "description"})
             if summary_elem and isinstance(summary_elem, Tag):
-                content_attr = summary_elem.get("content", "")
-                summary = content_attr if isinstance(content_attr, str) else None
-            elif content_elem and isinstance(content_elem, Tag):
-                first_p = content_elem.find("p")
-                if first_p and isinstance(first_p, Tag):
-                    summary = first_p.get_text(strip=True)
+                content_val = summary_elem.get("content", "")
+                if isinstance(content_val, str):
+                    summary = content_val.strip()
+            
+            # Fallback to og:description
+            if not summary:
+                og_desc = soup.find("meta", property="og:description")
+                if og_desc and isinstance(og_desc, Tag):
+                    content_val = og_desc.get("content", "")
+                    if isinstance(content_val, str):
+                        summary = content_val.strip()
+            
+            # Fallback to article summary section
+            if not summary:
+                summary_elem = soup.select_one("div.pb-6.mb-10 p")
+                if summary_elem and isinstance(summary_elem, Tag):
+                    summary = summary_elem.get_text(strip=True)
+            
+            # Fallback to first paragraph of content
+            if not summary and content_paragraphs:
+                summary = content_paragraphs[0][:500]  # Limit length
 
-            # Extract tags
-            tag_elems = soup.find_all("a", class_="tag") or soup.find_all(
-                "a", href=re.compile(r"/tag/")
-            )
-            tags = [
-                tag.get_text(strip=True)
-                for tag in tag_elems
-                if isinstance(tag, Tag) and tag.get_text(strip=True)
-            ]
+            # ===== TAGS EXTRACTION =====
+            tags = []
+            
+            # Method 1: Post tag list section
+            tag_list = soup.select_one("div.post-tag-list ul")
+            if tag_list:
+                tag_links = tag_list.find_all("a")
+                for link in tag_links:
+                    if isinstance(link, Tag):
+                        tag_text = link.get_text(strip=True)
+                        if tag_text and tag_text not in tags:
+                            tags.append(tag_text)
+            
+            # Method 2: JSON-LD keywords
+            if not tags:
+                json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
+                if json_ld and isinstance(json_ld, Tag) and json_ld.string:
+                    try:
+                        json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
+                        data = json.loads(json_str)
+                        if isinstance(data, dict) and "@graph" in data:
+                            for item in data["@graph"]:
+                                if item.get("@type") == "Article" and "keywords" in item:
+                                    keywords = item["keywords"]
+                                    if isinstance(keywords, list):
+                                        tags.extend([k for k in keywords if isinstance(k, str) and k and k not in tags])
+                                    elif isinstance(keywords, str):
+                                        # Comma-separated keywords
+                                        for keyword in keywords.split(","):
+                                            keyword = keyword.strip()
+                                            if keyword and keyword not in tags:
+                                                tags.append(keyword)
+                                    break
+                    except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+                        pass
+            
+            # Method 3: Meta keywords
+            if not tags:
+                meta_keywords = soup.find("meta", attrs={"name": "keywords"})
+                if meta_keywords and isinstance(meta_keywords, Tag):
+                    keywords_str = meta_keywords.get("content", "")
+                    if isinstance(keywords_str, str) and keywords_str:
+                        for keyword in keywords_str.split(","):
+                            keyword = keyword.strip()
+                            if keyword and keyword not in tags:
+                                tags.append(keyword)
+            
+            # Method 4: Links with /tag/ in href
+            if not tags:
+                tag_links = soup.find_all("a", href=re.compile(r"/tag/"))
+                for link in tag_links:
+                    if isinstance(link, Tag):
+                        tag_text = link.get_text(strip=True)
+                        if tag_text and tag_text not in tags:
+                            tags.append(tag_text)
+
+            # ===== BUILD METADATA =====
+            metadata = {
+                "author_name": author_name,
+                "author_link": author_link,
+                "author_bio": author_bio,
+                "author_role": author_role,
+                "primary_category": primary_category,
+                "secondary_categories": secondary_categories,
+                "all_categories": categories,
+                "content_paragraph_count": len(content_paragraphs),
+            }
 
             return ScraperResult(
                 url=url,
@@ -492,7 +1055,7 @@ class HousingWireScraper(BaseScraper):
                 publication_date=publication_date,
                 category=category,
                 tags=tags,
-                metadata={},
+                metadata=metadata,
                 success=True,
             )
         except (ValueError, AttributeError, KeyError, TypeError) as e:

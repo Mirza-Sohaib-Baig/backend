@@ -185,6 +185,7 @@ sitemap_cache.json
 
 # Session data
 session_data.txt
+session.txt
 *.session
 
 # External scraper directories (separate projects)

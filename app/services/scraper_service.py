@@ -13,9 +13,17 @@ from app.models.scraping_job import ScrapingJob, JobStatus, ScraperType
 from app.models.scraping_task_run import ScrapingTaskRun, TaskRunStatus
 from app.models.scraper_cursor_state import ScraperCursorState
 from app.models.scraper_specific import (
-    ReggoraResource, ReggoraImage, ReggoraLink,
-    FannieMaePage, FannieMaePageLink, FannieMaePageImage, FannieMaePageDocument,
-    HousingWireArticle, HousingWireTag, HousingWireCategory, housingwire_article_tags
+    ReggoraResource,
+    ReggoraImage,
+    ReggoraLink,
+    FannieMaePage,
+    FannieMaePageLink,
+    FannieMaePageImage,
+    FannieMaePageDocument,
+    HousingWireArticle,
+    HousingWireTag,
+    HousingWireCategory,
+    housingwire_article_tags,
 )
 from app.scrapers.factory import ScraperFactory
 from app.scrapers.base import BaseScraper, ScraperResult
@@ -28,28 +36,49 @@ class ScraperService:
     """Service for managing scraping operations"""
 
     @staticmethod
-    def _save_reggora_data(db: Session, result: ScraperResult, job_id: int) -> int:
+    def _save_reggora_data(
+        db: Session, result: ScraperResult, job_id: int
+    ) -> int:  # pyright: ignore[reportUnusedParameter]
         """Save Reggora scraper data to scraper-specific tables"""
-        # Validate content
+        # Validate content - prevent saving empty or minimal content
         content = result.content if result.content else ""
         if not content or len(content.strip()) == 0:
-            logger.warning("Attempting to save Reggora resource with empty content: %s", result.url)
+            logger.warning(
+                "Skipping save for Reggora resource with empty content: %s", result.url
+            )
+            raise ValueError(f"Cannot save resource with empty content: {result.url}")
         elif len(content.strip()) < 50:
-            logger.warning("Reggora resource content too short (length: %d): %s", len(content), result.url)
-        
+            logger.warning(
+                "Skipping save for Reggora resource with content too short (length: %d): %s",
+                len(content),
+                result.url,
+            )
+            raise ValueError(
+                f"Cannot save resource with content too short ({len(content)} chars): {result.url}"
+            )
+
         # Check if resource already exists
-        existing = db.query(ReggoraResource).filter(ReggoraResource.url == result.url).first()
+        existing = (
+            db.query(ReggoraResource).filter(ReggoraResource.url == result.url).first()
+        )
         if existing:
             # Update existing resource - don't overwrite with empty content
-            existing.title = result.title or existing.title
+            if result.title:
+                existing.title = result.title  # type: ignore[assignment]
             if content and len(content.strip()) > 0:
-                existing.content = content
-            existing.excerpt = result.excerpt or existing.excerpt
-            existing.author = result.author or existing.author
-            existing.publication_date = result.publication_date or existing.publication_date
-            existing.category = result.category or existing.category
-            existing.tags = result.tags or existing.tags
-            existing.meta_description = result.excerpt or existing.meta_description
+                existing.content = content  # type: ignore[assignment]
+            if result.excerpt:
+                existing.excerpt = result.excerpt  # type: ignore[assignment]
+            if result.author:
+                existing.author = result.author  # type: ignore[assignment]
+            if result.publication_date is not None:
+                existing.publication_date = result.publication_date  # type: ignore[assignment]
+            if result.category:
+                existing.category = result.category  # type: ignore[assignment]
+            if result.tags is not None:
+                existing.tags = result.tags  # type: ignore[assignment]
+            if result.excerpt:
+                existing.meta_description = result.excerpt  # type: ignore[assignment]
             resource = existing
         else:
             # Create new resource
@@ -66,7 +95,7 @@ class ScraperService:
             )
             db.add(resource)
             db.flush()  # Flush to get the ID
-        
+
         # Save images
         if result.metadata and "images" in result.metadata:
             for img_data in result.metadata.get("images", []):
@@ -80,7 +109,7 @@ class ScraperService:
                     height=img_data.get("height"),
                 )
                 db.add(img)
-        
+
         # Save links
         if result.metadata and "links" in result.metadata:
             for link_data in result.metadata.get("links", []):
@@ -92,43 +121,63 @@ class ScraperService:
                     is_external=link_data.get("is_external", False),
                 )
                 db.add(link)
-        
+
         return resource.id
 
     @staticmethod
-    def _save_fannie_mae_data(db: Session, result: ScraperResult, job_id: int) -> str:
+    def _save_fannie_mae_data(
+        db: Session, result: ScraperResult, job_id: int
+    ) -> str:  # pyright: ignore[reportUnusedParameter]
         """Save Fannie Mae scraper data to scraper-specific tables"""
         from sqlalchemy.exc import IntegrityError
-        
-        # Validate content
-        content = result.content if result.content else ""
-        if not content or len(content.strip()) == 0:
-            logger.warning("Attempting to save Fannie Mae page with empty content: %s", result.url)
-        elif len(content.strip()) < 50:
-            logger.warning("Fannie Mae page content too short (length: %d): %s", len(content), result.url)
-        
+
         # Extract metadata
         metadata = result.metadata or {}
         local_file_path = metadata.get("local_file_path")
         file_type = metadata.get("file_type")
         is_binary = metadata.get("is_binary", False)
-        
+
+        # Validate content - prevent saving empty or minimal content (unless it's a binary file)
+        content = result.content if result.content else ""
+        if not is_binary:
+            if not content or len(content.strip()) == 0:
+                logger.warning(
+                    "Skipping save for Fannie Mae page with empty content: %s", result.url
+                )
+                raise ValueError(f"Cannot save page with empty content: {result.url}")
+            elif len(content.strip()) < 50:
+                logger.warning(
+                    "Skipping save for Fannie Mae page with content too short (length: %d): %s",
+                    len(content),
+                    result.url,
+                )
+                raise ValueError(
+                    f"Cannot save page with content too short ({len(content)} chars): {result.url}"
+                )
+
         # Check if page already exists
-        existing = db.query(FannieMaePage).filter(FannieMaePage.url == result.url).first()
+        existing = (
+            db.query(FannieMaePage).filter(FannieMaePage.url == result.url).first()
+        )
         if existing:
             # Update existing page - don't overwrite with empty content
-            existing.title = result.title or existing.title
+            if result.title:
+                existing.title = result.title  # type: ignore[assignment]
             if content and len(content.strip()) > 0:
-                existing.content = content
-                existing.useful_content = content
-            existing.author = result.author or existing.author
-            existing.publish_date = result.publication_date or existing.publish_date
-            existing.category = result.category or existing.category
-            existing.tags = result.tags or existing.tags
+                existing.content = content  # type: ignore[assignment]
+                existing.useful_content = content  # type: ignore[assignment]
+            if result.author:
+                existing.author = result.author  # type: ignore[assignment]
+            if result.publication_date is not None:
+                existing.publish_date = result.publication_date  # type: ignore[assignment]
+            if result.category:
+                existing.category = result.category  # type: ignore[assignment]
+            if result.tags is not None:
+                existing.tags = result.tags  # type: ignore[assignment]
             # Update file path if this is a binary file
             if is_binary and local_file_path:
-                existing.local_file_path = local_file_path
-                existing.file_type = file_type
+                existing.local_file_path = local_file_path  # type: ignore[assignment]
+                existing.file_type = file_type  # type: ignore[assignment]
             page = existing
         else:
             # Create new page
@@ -154,26 +203,35 @@ class ScraperService:
             except IntegrityError:
                 # URL already exists (race condition), rollback and fetch existing
                 db.rollback()
-                existing = db.query(FannieMaePage).filter(FannieMaePage.url == result.url).first()
+                existing = (
+                    db.query(FannieMaePage)
+                    .filter(FannieMaePage.url == result.url)
+                    .first()
+                )
                 if existing:
                     # Update existing page - don't overwrite with empty content
-                    existing.title = result.title or existing.title
+                    if result.title:
+                        existing.title = result.title  # type: ignore[assignment]
                     if content and len(content.strip()) > 0:
-                        existing.content = content
-                        existing.useful_content = content
-                    existing.author = result.author or existing.author
-                    existing.publish_date = result.publication_date or existing.publish_date
-                    existing.category = result.category or existing.category
-                    existing.tags = result.tags or existing.tags
+                        existing.content = content  # type: ignore[assignment]
+                        existing.useful_content = content  # type: ignore[assignment]
+                    if result.author:
+                        existing.author = result.author  # type: ignore[assignment]
+                    if result.publication_date is not None:
+                        existing.publish_date = result.publication_date  # type: ignore[assignment]
+                    if result.category:
+                        existing.category = result.category  # type: ignore[assignment]
+                    if result.tags is not None:
+                        existing.tags = result.tags  # type: ignore[assignment]
                     # Update file path if this is a binary file
                     if is_binary and local_file_path:
-                        existing.local_file_path = local_file_path
-                        existing.file_type = file_type
+                        existing.local_file_path = local_file_path  # type: ignore[assignment]
+                        existing.file_type = file_type  # type: ignore[assignment]
                     page = existing
                 else:
                     # Re-raise if we still can't find it
                     raise
-        
+
         # Save page links
         if result.metadata and "links" in result.metadata:
             for link_data in result.metadata.get("links", []):
@@ -185,7 +243,7 @@ class ScraperService:
                     link_type=link_data.get("type", "internal"),
                 )
                 db.add(link)
-        
+
         # Save page images
         if result.metadata and "images" in result.metadata:
             for img_data in result.metadata.get("images", []):
@@ -198,36 +256,73 @@ class ScraperService:
                     height=img_data.get("height"),
                 )
                 db.add(img)
-        
+
         return page.id
 
     @staticmethod
     def _save_housingwire_data(db: Session, result: ScraperResult, job_id: int) -> int:
         """Save HousingWire scraper data to scraper-specific tables"""
         from datetime import date as date_type
-        
-        # Validate content
+
+        # Validate content - prevent saving empty or minimal content
         content = result.content if result.content else ""
         if not content or len(content.strip()) == 0:
-            logger.warning("Attempting to save HousingWire article with empty content: %s", result.url)
+            logger.warning(
+                "Skipping save for HousingWire article with empty content: %s",
+                result.url,
+            )
+            raise ValueError(f"Cannot save article with empty content: {result.url}")
         elif len(content.strip()) < 50:
-            logger.warning("HousingWire article content too short (length: %d): %s", len(content), result.url)
-        
+            logger.warning(
+                "Skipping save for HousingWire article with content too short (length: %d): %s",
+                len(content),
+                result.url,
+            )
+            raise ValueError(
+                f"Cannot save article with content too short ({len(content)} chars): {result.url}"
+            )
+
         # Check if article already exists
-        existing = db.query(HousingWireArticle).filter(HousingWireArticle.url == result.url).first()
+        existing = (
+            db.query(HousingWireArticle)
+            .filter(HousingWireArticle.url == result.url)
+            .first()
+        )
+        # Extract metadata fields
+        metadata = result.metadata or {}
+        author_link = metadata.get("author_link")
+        author_bio = metadata.get("author_bio")
+        primary_category = metadata.get("primary_category")
+        secondary_categories = metadata.get("secondary_categories")
+        
         if existing:
             # Update existing article - don't overwrite with empty content
-            existing.title = result.title or existing.title
+            if result.title:
+                existing.title = result.title  # type: ignore[assignment]
             if content and len(content.strip()) > 0:
-                existing.content = content
-            existing.summary = result.excerpt or existing.summary
-            existing.author = result.author or existing.author
+                existing.content = content  # type: ignore[assignment]
+            if result.excerpt:
+                existing.summary = result.excerpt  # type: ignore[assignment]
+            if result.author:
+                existing.author = result.author  # type: ignore[assignment]
             if result.publication_date:
                 if isinstance(result.publication_date, date_type):
-                    existing.published_date = result.publication_date
+                    existing.published_date = result.publication_date  # type: ignore[assignment]
                 else:
-                    existing.published_date = result.publication_date.date()
-            existing.category = result.category or existing.category
+                    existing.published_date = result.publication_date.date()  # type: ignore[assignment]
+            if result.category:
+                existing.category = result.category  # type: ignore[assignment]
+            # Update enhanced metadata fields
+            if author_link:
+                existing.author_link = author_link  # type: ignore[assignment]
+            if author_bio:
+                existing.author_bio = author_bio  # type: ignore[assignment]
+            if primary_category:
+                existing.primary_category = primary_category  # type: ignore[assignment]
+            if secondary_categories:
+                existing.secondary_categories = secondary_categories  # type: ignore[assignment]
+            if metadata:
+                existing.article_metadata = metadata  # type: ignore[assignment]
             article = existing
         else:
             # Create new article
@@ -237,7 +332,7 @@ class ScraperService:
                     published_date = result.publication_date
                 else:
                     published_date = result.publication_date.date()
-            
+
             article = HousingWireArticle(
                 url=result.url,
                 title=result.title or "",
@@ -246,30 +341,41 @@ class ScraperService:
                 author=result.author,
                 published_date=published_date,
                 category=result.category,
+                author_link=author_link,
+                author_bio=author_bio,
+                primary_category=primary_category,
+                secondary_categories=secondary_categories,
+                article_metadata=metadata,
             )
             db.add(article)
             db.flush()
-        
+
         # Save tags
         if result.tags:
             for tag_name in result.tags:
                 if not tag_name:
                     continue
                 # Get or create tag
-                tag = db.query(HousingWireTag).filter(HousingWireTag.name == tag_name).first()
+                tag = (
+                    db.query(HousingWireTag)
+                    .filter(HousingWireTag.name == tag_name)
+                    .first()
+                )
                 if not tag:
                     tag = HousingWireTag(name=tag_name)
                     db.add(tag)
                     db.flush()
-                
+
                 # Associate tag with article (many-to-many)
                 if tag not in article.tags:
                     article.tags.append(tag)
-        
+
         return article.id
 
     @staticmethod
-    def _save_scraper_data(db: Session, result: ScraperResult, scraper_type: ScraperType, job_id: int):
+    def _save_scraper_data(
+        db: Session, result: ScraperResult, scraper_type: ScraperType, job_id: int
+    ):
         """Save scraper data to scraper-specific tables based on scraper type"""
         if scraper_type == ScraperType.REGGORA:
             return ScraperService._save_reggora_data(db, result, job_id)
@@ -282,9 +388,7 @@ class ScraperService:
             return None
 
     @staticmethod
-    def run_scraping_job(
-        db: Session, job_id: int, user_id: int
-    ) -> ScrapingTaskRun:
+    def run_scraping_job(db: Session, job_id: int, user_id: int) -> ScrapingTaskRun:
         """Run a scraping job"""
         job = db.query(ScrapingJob).filter(ScrapingJob.id == job_id).first()
         if not job:
@@ -314,21 +418,25 @@ class ScraperService:
 
             # Get URLs to scrape
             # Use get_or_create pattern to avoid duplicate key errors
-            cursor_state = db.query(ScraperCursorState).filter(
-                ScraperCursorState.job_id == job_id
-            ).first()
+            cursor_state = (
+                db.query(ScraperCursorState)
+                .filter(ScraperCursorState.job_id == job_id)
+                .first()
+            )
 
             if cursor_state and cursor_state.last_url:
                 # Resume from cursor
-                urls = scraper.resume_from_cursor({
-                    "last_url": cursor_state.last_url,
-                    "last_position": cursor_state.last_position,
-                    "progress_data": cursor_state.progress_data or {},
-                })
+                urls = scraper.resume_from_cursor(
+                    {
+                        "last_url": cursor_state.last_url,
+                        "last_position": cursor_state.last_position,
+                        "progress_data": cursor_state.progress_data or {},
+                    }
+                )
             else:
                 # Start fresh - get URLs first
                 urls = scraper.get_initial_urls()
-                
+
                 # Create or update cursor state
                 if cursor_state:
                     # Update existing cursor state
@@ -350,11 +458,16 @@ class ScraperService:
                     except Exception as e:
                         # If duplicate key error (race condition), query for existing one
                         db.rollback()
-                        if "duplicate key" in str(e).lower() or "unique constraint" in str(e).lower():
+                        if (
+                            "duplicate key" in str(e).lower()
+                            or "unique constraint" in str(e).lower()
+                        ):
                             # Another process created it, fetch it
-                            cursor_state = db.query(ScraperCursorState).filter(
-                                ScraperCursorState.job_id == job_id
-                            ).first()
+                            cursor_state = (
+                                db.query(ScraperCursorState)
+                                .filter(ScraperCursorState.job_id == job_id)
+                                .first()
+                            )
                             if cursor_state:
                                 # Update existing one
                                 cursor_state.total_items = len(urls)
@@ -370,7 +483,7 @@ class ScraperService:
                         else:
                             # Different error, re-raise
                             raise
-                
+
                 # Refresh to ensure we have the latest state
                 if cursor_state:
                     db.refresh(cursor_state)
@@ -381,10 +494,12 @@ class ScraperService:
                 batch_size = job.config["batch_size"]
             else:
                 batch_size = settings.get_scraper_batch_size(job.scraper_type.value)
-            
+
             total_urls = len(urls)
-            logger.info(f"Starting to scrape {total_urls} URLs in batches of {batch_size}")
-            
+            logger.info(
+                f"Starting to scrape {total_urls} URLs in batches of {batch_size}"
+            )
+
             items_scraped = 0
             items_failed = 0
             logs = []
@@ -393,29 +508,93 @@ class ScraperService:
             for batch_start in range(0, total_urls, batch_size):
                 batch_end = min(batch_start + batch_size, total_urls)
                 batch_urls = urls[batch_start:batch_end]
-                
-                logger.info(f"Processing batch {batch_start//batch_size + 1}: URLs {batch_start+1}-{batch_end} of {total_urls}")
-                
+
+                logger.info(
+                    f"Processing batch {batch_start//batch_size + 1}: URLs {batch_start+1}-{batch_end} of {total_urls}"
+                )
+
                 # Scrape batch
                 batch_results = scraper.scrape_batch(batch_urls)
-                
+
                 # Save results
                 for i, result in enumerate(batch_results):
                     global_index = batch_start + i
-                    
+
                     if result.success:
+                        # Pre-save validation: check content before attempting to save
+                        content = result.content if result.content else ""
+                        metadata = result.metadata or {}
+                        is_binary = metadata.get("is_binary", False)
+                        
+                        # Skip saving if content is empty or too short (unless it's a binary file)
+                        if not is_binary:
+                            if not content or len(content.strip()) == 0:
+                                logger.warning(
+                                    "Skipping save for %s - empty content: %s",
+                                    job.scraper_type.value,
+                                    result.url,
+                                )
+                                items_failed += 1
+                                logs.append(
+                                    {
+                                        "url": result.url,
+                                        "error": "Empty content - skipped",
+                                        "timestamp": datetime.utcnow().isoformat(),
+                                    }
+                                )
+                                continue
+                            elif len(content.strip()) < 50:
+                                logger.warning(
+                                    "Skipping save for %s - content too short (%d chars): %s",
+                                    job.scraper_type.value,
+                                    len(content),
+                                    result.url,
+                                )
+                                items_failed += 1
+                                logs.append(
+                                    {
+                                        "url": result.url,
+                                        "error": f"Content too short ({len(content)} chars) - skipped",
+                                        "timestamp": datetime.utcnow().isoformat(),
+                                    }
+                                )
+                                continue
+                        
                         # Save scraped data to scraper-specific tables
                         try:
-                            ScraperService._save_scraper_data(db, result, job.scraper_type, job_id)
+                            ScraperService._save_scraper_data(
+                                db, result, job.scraper_type, job_id
+                            )
                             items_scraped += 1
-                        except Exception as e:
-                            logger.error(f"Failed to save data for {result.url}: {str(e)}", exc_info=True)
+                        except ValueError as e:
+                            # Content validation error - already logged, just skip
+                            logger.debug(f"Content validation failed for {result.url}: {str(e)}")
                             items_failed += 1
-                            logs.append({
-                                "url": result.url,
-                                "error": f"Database save error: {str(e)}",
-                                "timestamp": datetime.utcnow().isoformat(),
-                            })
+                            logs.append(
+                                {
+                                    "url": result.url,
+                                    "error": str(e),
+                                    "timestamp": datetime.utcnow().isoformat(),
+                                }
+                            )
+                            # Rollback on error to prevent session state issues
+                            try:
+                                db.rollback()
+                            except Exception:
+                                pass
+                        except Exception as e:
+                            logger.error(
+                                f"Failed to save data for {result.url}: {str(e)}",
+                                exc_info=True,
+                            )
+                            items_failed += 1
+                            logs.append(
+                                {
+                                    "url": result.url,
+                                    "error": f"Database save error: {str(e)}",
+                                    "timestamp": datetime.utcnow().isoformat(),
+                                }
+                            )
                             # Rollback on error to prevent session state issues
                             try:
                                 db.rollback()
@@ -423,11 +602,13 @@ class ScraperService:
                                 pass
                     else:
                         items_failed += 1
-                        logs.append({
-                            "url": result.url,
-                            "error": result.error,
-                            "timestamp": datetime.utcnow().isoformat(),
-                        })
+                        logs.append(
+                            {
+                                "url": result.url,
+                                "error": result.error,
+                                "timestamp": datetime.utcnow().isoformat(),
+                            }
+                        )
 
                     # Update cursor state after each item
                     cursor_state.last_url = result.url
@@ -437,16 +618,22 @@ class ScraperService:
                     cursor_state.progress_data = {
                         "total_urls": total_urls,
                         "processed": global_index + 1,
-                        "percentage": round((global_index + 1) / total_urls * 100, 2) if total_urls > 0 else 0
+                        "percentage": (
+                            round((global_index + 1) / total_urls * 100, 2)
+                            if total_urls > 0
+                            else 0
+                        ),
                     }
                     try:
                         db.commit()
                     except Exception as e:
                         logger.error(f"Error committing cursor state: {str(e)}")
                         db.rollback()
-                
+
                 # Log batch progress
-                logger.info(f"Batch completed: {items_scraped} scraped, {items_failed} failed so far")
+                logger.info(
+                    f"Batch completed: {items_scraped} scraped, {items_failed} failed so far"
+                )
 
             # Update task run
             task_run.status = TaskRunStatus.COMPLETED
@@ -459,6 +646,14 @@ class ScraperService:
             # Update job status
             job.status = JobStatus.COMPLETED
             db.commit()
+
+            # Save authentication session if scraper supports it (e.g., HousingWire)
+            if hasattr(scraper, 'save_session'):
+                try:
+                    scraper.save_session()
+                    logger.info("Authentication session saved for scraper")
+                except Exception as e:
+                    logger.warning(f"Failed to save authentication session: {e}")
 
             logger.info(
                 f"Job {job_id} completed: {items_scraped} scraped, {items_failed} failed"
@@ -480,6 +675,13 @@ class ScraperService:
             except Exception:
                 db.rollback()
             db.commit()
+        finally:
+            # Cleanup scraper resources (especially important for async scrapers like FannieMae)
+            try:
+                if 'scraper' in locals() and hasattr(scraper, 'cleanup'):
+                    scraper.cleanup()
+            except Exception as cleanup_error:
+                logger.warning(f"Error during scraper cleanup: {cleanup_error}")
 
         return task_run
 
@@ -514,4 +716,3 @@ class ScraperService:
             db.commit()
 
         return job
-

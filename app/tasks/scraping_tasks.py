@@ -74,3 +74,6 @@ def scrape_reggora(job_id: int, user_id: int) -> Dict[str, Any]:
     """Scrape Reggora as an RQ job"""
     return run_scraping_job(job_id, user_id)
 
+
+
+

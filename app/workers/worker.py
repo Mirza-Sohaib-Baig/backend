@@ -19,8 +19,9 @@ import sys
 import os
 from rq import Worker, Queue, Connection
 from rq.worker import SimpleWorker
-from app.rq_config import get_redis_connection, QUEUE_MAP, initialize_queues
+from app.rq_config import get_redis_connection
 from app.core.logging_config import get_logger
+from app.core.config import settings
 
 logger = get_logger(__name__)
 
@@ -67,7 +68,7 @@ def start_worker(queue_names=None):
                 worker = WorkerClass(
                     worker_queues,
                     job_timeout='30m',  # 30 minutes timeout per job
-                    default_result_ttl=3600,  # Keep results for 1 hour
+                    default_result_ttl=settings.RQ_RESULT_TTL,  # Keep results for configured duration
                 )
             logger.info(f"Using {WorkerClass.__name__} (platform: {sys.platform})")
             

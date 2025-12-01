@@ -3,7 +3,7 @@ Task scheduler using APScheduler
 """
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
@@ -14,9 +14,10 @@ from sqlalchemy import cast, String
 
 from app.core.database import SessionLocal
 from app.core.logging_config import get_logger
+from app.core.config import settings
 from app.models.scraping_job import ScrapingJob, JobStatus, ScheduleType
 from app.services.scraper_service import ScraperService
-from app.rq_config import get_queue, QUEUE_MAP
+from app.rq_config import get_queue, get_queue_map
 from app.tasks.scraping_tasks import run_scraping_job
 from rq import Retry
 
@@ -39,10 +40,16 @@ def enqueue_scraping_job(job_id: int):
 
         logger.info(f"Enqueuing scheduled job {job_id}: {job.name}")
         
+        # Get queue map (will initialize if needed)
+        queue_map = get_queue_map()
+        
         # Get the appropriate queue for this scraper
-        queue = QUEUE_MAP.get(job.scraper_type.value)
+        queue = queue_map.get(job.scraper_type.value)
         if not queue:
-            logger.error(f"No queue found for scraper type: {job.scraper_type.value}")
+            logger.error(
+                f"No queue found for scraper type: {job.scraper_type.value}. "
+                f"Available queues: {list(queue_map.keys())}"
+            )
             return
         
         # Enqueue job to RQ with retry support
@@ -50,7 +57,8 @@ def enqueue_scraping_job(job_id: int):
             run_scraping_job,
             job_id,
             job.user_id,
-            retry=Retry(max=3, interval=[10, 30, 60])  # Exponential backoff: 10s, 30s, 60s
+            retry=Retry(max=3, interval=[10, 30, 60]),  # Exponential backoff: 10s, 30s, 60s
+            result_ttl=settings.RQ_RESULT_TTL  # Keep results for configured duration
         )
         
         logger.info(f"Job {job_id} enqueued to RQ with job ID: {rq_job.id}")
@@ -137,10 +145,16 @@ def execute_job_immediately(job_id: int):
             logger.error(f"Job {job_id} not found")
             return None
         
+        # Get queue map (will initialize if needed)
+        queue_map = get_queue_map()
+        
         # Get the appropriate queue for this scraper
-        queue = QUEUE_MAP.get(job.scraper_type.value)
+        queue = queue_map.get(job.scraper_type.value)
         if not queue:
-            logger.error(f"No queue found for scraper type: {job.scraper_type.value}")
+            logger.error(
+                f"No queue found for scraper type: {job.scraper_type.value}. "
+                f"Available queues: {list(queue_map.keys())}"
+            )
             return None
         
         # Enqueue job to RQ
@@ -148,7 +162,8 @@ def execute_job_immediately(job_id: int):
             run_scraping_job,
             job_id,
             job.user_id,
-            retry=Retry(max=3, interval=[10, 30, 60])
+            retry=Retry(max=3, interval=[10, 30, 60]),
+            result_ttl=settings.RQ_RESULT_TTL  # Keep results for configured duration
         )
         
         logger.info(f"Job {job_id} enqueued for immediate execution with RQ job ID: {rq_job.id}")
@@ -171,8 +186,50 @@ def load_scheduled_jobs():
             cast(ScrapingJob.schedule_type, String) != "manual",
         ).all()
 
+        now = datetime.now(timezone.utc)
+        
+        # Group jobs by scraper type to stagger same-type jobs
+        jobs_to_enqueue = {}
         for job in jobs:
             schedule_job(job)
+            scraper_type = job.scraper_type.value
+            if scraper_type not in jobs_to_enqueue:
+                jobs_to_enqueue[scraper_type] = []
+            
+            # If job's next_run_at is in the past, mark it for immediate enqueuing
+            if job.next_run_at:
+                # Ensure both datetimes are timezone-aware for comparison
+                next_run = job.next_run_at
+                if next_run.tzinfo is None:
+                    # If naive, assume UTC
+                    next_run = next_run.replace(tzinfo=timezone.utc)
+                elif next_run.tzinfo != timezone.utc:
+                    # Convert to UTC if different timezone
+                    next_run = next_run.astimezone(timezone.utc)
+                
+                if next_run <= now:
+                    jobs_to_enqueue[scraper_type].append(job)
+        
+        # Stagger job enqueuing to avoid thundering herd problem
+        # Add delays between jobs of the same type, especially for HousingWire
+        import time as time_module
+        for scraper_type, jobs_to_enq in jobs_to_enqueue.items():
+            for idx, job in enumerate(jobs_to_enq):
+                logger.info(
+                    f"Job {job.id} ({job.name}) next_run_at is in the past "
+                    f"({job.next_run_at}), enqueuing immediately"
+                )
+                enqueue_scraping_job(job.id)
+                
+                # Add delay between jobs of the same type to avoid rate limiting
+                # HousingWire needs longer delays due to aggressive rate limiting
+                if idx < len(jobs_to_enq) - 1:  # Don't delay after last job
+                    if scraper_type == "housingwire":
+                        delay = settings.HOUSINGWIRE_JOB_ENQUEUE_DELAY
+                        logger.info(f"Waiting {delay} seconds before enqueuing next HousingWire job to avoid rate limiting...")
+                    else:
+                        delay = settings.DEFAULT_JOB_ENQUEUE_DELAY
+                    time_module.sleep(delay)
 
         logger.info(f"Loaded {len(jobs)} scheduled jobs")
     except Exception as e:

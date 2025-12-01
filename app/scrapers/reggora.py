@@ -95,7 +95,7 @@ class ReggoraScraper(BaseScraper):
                 # Try main sitemap
                 logger.info("Fetching sitemap index: %s", sitemap_index_url)
 
-                response = self.session.get(sitemap_index_url, timeout=30)
+                response = self.session.get(sitemap_index_url, timeout=self.timeout)
                 if response.status_code == 200:
                     try:
                         root = ET.fromstring(response.content)
@@ -134,7 +134,7 @@ class ReggoraScraper(BaseScraper):
             for sitemap_url in sitemap_urls:
                 try:
                     logger.info("Fetching sitemap: %s", sitemap_url)
-                    response = self.session.get(sitemap_url, timeout=30)
+                    response = self.session.get(sitemap_url, timeout=self.timeout)
                     if response.status_code == 200:
                         try:
                             root = ET.fromstring(response.content)
