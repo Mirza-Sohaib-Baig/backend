@@ -8,12 +8,13 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import settings
 from app.core.database import engine, Base
-from app.core.logging_config import setup_logging
+from app.core.logging_config import setup_logging, get_logger
 from app.api.v1 import api_router
 from app.scheduler.scheduler import start_scheduler, shutdown_scheduler
 
 # Setup logging
 setup_logging(log_level="DEBUG" if settings.DEBUG else "INFO")
+logger = get_logger(__name__)
 
 # Create database tables
 Base.metadata.create_all(bind=engine)
@@ -43,7 +44,9 @@ app.include_router(api_router, prefix=settings.API_V1_STR)
 @app.on_event("startup")
 async def startup_event():
     """Startup tasks"""
+    logger.info("Starting application...")
     start_scheduler()
+    logger.info("Application startup complete - server is ready to accept requests")
 
 
 @app.on_event("shutdown")

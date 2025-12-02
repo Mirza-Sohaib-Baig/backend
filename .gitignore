@@ -190,9 +190,9 @@ session.txt
 
 # External scraper directories (separate projects)
 # Uncomment if you want to ignore these entirely:
-# fanniemae-scraper/
-# reggors-scrapper/
-# housingwire_scraper/
+fanniemae-scraper/
+reggors-scrapper/
+housingwire_scraper/
 
 # Temporary files
 *.tmp

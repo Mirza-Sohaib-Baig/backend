@@ -39,7 +39,20 @@ from app.models.scraper_specific import (
 )
 import uuid
 
-logger = get_logger(__name__)
+# Use scraper-specific logger for better debugging
+logger = get_logger("app.scrapers.fannie_mae")
+
+# On Windows, use SelectorEventLoop instead of ProactorEventLoop to avoid socket cleanup issues
+# when mixing async and sync code (e.g., in RQ workers)
+import sys
+if sys.platform == 'win32':
+    try:
+        # Set event loop policy to use SelectorEventLoop on Windows
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    except AttributeError:
+        # WindowsSelectorEventLoopPolicy may not be available in older Python versions
+        # In that case, we'll handle it in _get_event_loop()
+        pass
 
 
 class FannieMaeScraper(BaseScraper):
@@ -103,13 +116,19 @@ class FannieMaeScraper(BaseScraper):
         return "fannie_mae"
 
     def _get_event_loop(self):
-        """Get or create event loop"""
+        """Get or create event loop - use SelectorEventLoop on Windows to avoid socket issues"""
+        import sys
         try:
             loop = asyncio.get_event_loop()
             if loop.is_closed():
                 raise RuntimeError("Loop is closed")
         except RuntimeError:
-            loop = asyncio.new_event_loop()
+            # On Windows, use SelectorEventLoop instead of ProactorEventLoop
+            # to avoid socket cleanup issues when mixing async/sync code
+            if sys.platform == 'win32':
+                loop = asyncio.SelectorEventLoop()
+            else:
+                loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
         return loop
 
@@ -145,24 +164,57 @@ class FannieMaeScraper(BaseScraper):
                 loop = self._get_event_loop()
                 if loop and not loop.is_closed():
                     if loop.is_running():
-                        # If loop is running, schedule cleanup as a task
-                        loop.create_task(self._close_session())
+                        # If loop is running, we can't use run_until_complete
+                        # Try to close connector directly instead
+                        if hasattr(self.session, 'connector') and self.session.connector:
+                            if not self.session.connector.closed:
+                                self.session.connector.close()
+                        self.session = None
                     else:
                         # If loop is not running, we can use run_until_complete
-                        loop.run_until_complete(self._close_session())
+                        # Suppress Windows-specific asyncio warnings and socket errors
+                        import warnings
+                        import sys
+                        with warnings.catch_warnings():
+                            warnings.filterwarnings("ignore", category=RuntimeWarning)
+                            try:
+                                # Close session properly
+                                loop.run_until_complete(self._close_session())
+                                # Give the loop a moment to clean up
+                                if sys.platform == 'win32':
+                                    # On Windows, wait a bit for cleanup to complete
+                                    import time
+                                    time.sleep(0.1)
+                            except (RuntimeError, OSError) as e:
+                                # Windows-specific: suppress socket errors during cleanup
+                                if "WinError 10038" not in str(e) and "not a socket" not in str(e):
+                                    logger.debug(f"Cleanup warning: {e}")
+                                # Try to close connector directly as fallback
+                                if self.session and hasattr(self.session, 'connector') and self.session.connector:
+                                    try:
+                                        if not self.session.connector.closed:
+                                            self.session.connector.close()
+                                    except Exception:
+                                        pass
+                                self.session = None
                 else:
                     # No valid loop, try to close connector directly
                     if hasattr(self.session, 'connector') and self.session.connector:
                         if not self.session.connector.closed:
                             self.session.connector.close()
-            except (RuntimeError, AttributeError, Exception):
+                    self.session = None
+            except (RuntimeError, AttributeError, OSError, Exception) as e:
                 # If async cleanup fails, try to close connector directly
+                # Suppress Windows-specific socket errors
+                if "WinError 10038" not in str(e) and "not a socket" not in str(e):
+                    logger.debug(f"Cleanup warning: {e}")
                 try:
                     if self.session and hasattr(self.session, 'connector') and self.session.connector:
                         if not self.session.connector.closed:
                             self.session.connector.close()
                 except Exception:
                     pass
+                self.session = None
 
     def get_initial_urls(self) -> List[str]:
         """Get initial URLs from sitemap, filtered to exclude already-scraped URLs"""
@@ -171,15 +223,33 @@ class FannieMaeScraper(BaseScraper):
 
         logger.info("Fetching URLs from Fannie Mae sitemap...")
         loop = self._get_event_loop()
-        urls = loop.run_until_complete(self._fetch_urls_from_sitemap())
-        self._urls_cache = urls
+        try:
+            urls = loop.run_until_complete(self._fetch_urls_from_sitemap())
+            self._urls_cache = urls
 
-        # Filter out already-scraped URLs
-        new_urls = self._filter_already_scraped(urls)
-        logger.info(
-            f"Found {len(urls)} URLs from sitemap, {len(new_urls)} new URLs to scrape"
-        )
-        return new_urls
+            # Filter out already-scraped URLs
+            new_urls = self._filter_already_scraped(urls)
+            logger.info(
+                f"Found {len(urls)} URLs from sitemap, {len(new_urls)} new URLs to scrape"
+            )
+            return new_urls
+        except Exception as e:
+            logger.error(f"Error fetching URLs from sitemap: {e}")
+            raise
+        finally:
+            # On Windows, ensure proper cleanup of event loop
+            import sys
+            if sys.platform == 'win32' and loop and not loop.is_closed():
+                try:
+                    # Cancel any pending tasks
+                    pending = asyncio.all_tasks(loop)
+                    for task in pending:
+                        task.cancel()
+                    # Give tasks a moment to cancel
+                    if pending:
+                        loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+                except Exception:
+                    pass
 
     async def _fetch_urls_from_sitemap(self) -> List[str]:
         """Fetch URLs from Fannie Mae sitemap and store in database"""
@@ -452,7 +522,11 @@ class FannieMaeScraper(BaseScraper):
     def scrape_url(self, url: str) -> ScraperResult:
         """Scrape a single URL"""
         loop = self._get_event_loop()
-        return loop.run_until_complete(self._scrape_url_async(url))
+        try:
+            return loop.run_until_complete(self._scrape_url_async(url))
+        except Exception as e:
+            logger.error(f"Error scraping URL {url}: {e}")
+            raise
 
     async def _scrape_url_async(self, url: str) -> ScraperResult:
         """Async scrape a single URL"""
@@ -725,7 +799,11 @@ class FannieMaeScraper(BaseScraper):
     def scrape_batch(self, urls: List[str]) -> List[ScraperResult]:
         """Scrape multiple URLs"""
         loop = self._get_event_loop()
-        return loop.run_until_complete(self._scrape_batch_async(urls))
+        try:
+            return loop.run_until_complete(self._scrape_batch_async(urls))
+        except Exception as e:
+            logger.error(f"Error scraping batch of {len(urls)} URLs: {e}")
+            raise
 
     async def _scrape_batch_async(self, urls: List[str]) -> List[ScraperResult]:
         """Async scrape multiple URLs"""
@@ -755,14 +833,35 @@ class FannieMaeScraper(BaseScraper):
         ]
         file_indicators = ["/pdf/", "/document/", "/media/document/"]
         url_lower = url.lower()
-        return any(url_lower.endswith(ext) for ext in file_extensions) or any(
-            indicator in url_lower for indicator in file_indicators
-        )
+        
+        # Check if URL ends with file extension
+        if any(url_lower.endswith(ext) for ext in file_extensions):
+            return True
+        
+        # Check if URL contains file indicators (like /media/document/pdf/)
+        if any(indicator in url_lower for indicator in file_indicators):
+            return True
+        
+        # Check if URL path ends with a filename that looks like a file (has extension-like pattern)
+        # This handles cases like: /media/document/pdf/singlefamilytrustagreement2007pdf
+        parsed = urlparse(url)
+        path = parsed.path.lower()
+        # Check if path ends with common file name patterns (even without dot)
+        if any(path.endswith(pattern) for pattern in ["pdf", "doc", "xls", "ppt", "txt", "csv"]):
+            # Make sure it's not just a word in the middle of the path
+            if "/" in path and len(path.split("/")[-1]) > 3:  # Has a filename-like segment
+                return True
+        
+        return False
 
     def _get_file_type(self, url: str) -> str:
         """Get file type from URL"""
         url_lower = url.lower()
-        if url_lower.endswith(".pdf") or "/pdf/" in url_lower:
+        parsed = urlparse(url)
+        path = url_lower
+        
+        # Check explicit extensions first
+        if url_lower.endswith(".pdf"):
             return "pdf"
         elif url_lower.endswith((".doc", ".docx")):
             return "document"
@@ -774,16 +873,52 @@ class FannieMaeScraper(BaseScraper):
             return "text"
         elif url_lower.endswith(".csv"):
             return "csv"
+        
+        # Check path patterns
+        if "/pdf/" in url_lower or path.endswith("pdf"):
+            return "pdf"
         elif "/document/" in url_lower or "/media/document/" in url_lower:
+            # Try to infer from path - if it contains "pdf" assume PDF
+            if "pdf" in path:
+                return "pdf"
             return "document"
+        
         return "other"
 
     def _get_download_path(self, url: str, file_type: str) -> str:
         """Generate local download path for file"""
-        filename = os.path.basename(urlparse(url).path)
+        parsed = urlparse(url)
+        filename = os.path.basename(parsed.path)
+        
+        # Clean up filename - remove query params, handle missing extensions
+        if "?" in filename:
+            filename = filename.split("?")[0]
+        
+        # If filename doesn't have an extension, try to add one based on file_type
         if not filename or "." not in filename:
-            # Generate filename from URL hash
-            filename = f"file_{abs(hash(url)) % 100000}.{file_type}"
+            # Try to extract a meaningful name from the path
+            path_parts = [p for p in parsed.path.split("/") if p]
+            if path_parts:
+                # Use the last part of the path as base name
+                base_name = path_parts[-1]
+                # Remove any query params
+                if "?" in base_name:
+                    base_name = base_name.split("?")[0]
+                # Clean up the name (remove special chars, limit length)
+                base_name = re.sub(r'[^\w\-_\.]', '_', base_name)
+                base_name = base_name[:100]  # Limit length
+                if base_name:
+                    filename = f"{base_name}.{file_type}"
+                else:
+                    # Generate filename from URL hash
+                    filename = f"file_{abs(hash(url)) % 100000}.{file_type}"
+            else:
+                # Generate filename from URL hash
+                filename = f"file_{abs(hash(url)) % 100000}.{file_type}"
+        elif not filename.lower().endswith(f".{file_type}"):
+            # If filename has extension but it's not the right type, add correct extension
+            base_name = os.path.splitext(filename)[0]
+            filename = f"{base_name}.{file_type}"
 
         # Create subdirectory by file type
         type_dir = os.path.join(self.downloads_dir, file_type)
@@ -929,7 +1064,36 @@ class FannieMaeScraper(BaseScraper):
                     logger.warning(f"Failed to download {url}: HTTP {response.status}")
                     return None
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
-            logger.error(f"Error downloading {url}: {e}")
+            logger.error(f"Error downloading {url}: {e}", exc_info=True)
+            # Record failed download attempt
+            try:
+                db = SessionLocal()
+                try:
+                    existing = (
+                        db.query(FannieMaeDownloadedFile)
+                        .filter(FannieMaeDownloadedFile.original_url == url)
+                        .first()
+                    )
+                    if existing:
+                        existing.download_successful = False
+                    else:
+                        failed_file = FannieMaeDownloadedFile(
+                            id=str(uuid.uuid4()),
+                            original_url=url,
+                            local_file_path="",
+                            file_type=file_type,
+                            download_successful=False,
+                            download_date=datetime.utcnow(),
+                        )
+                        db.add(failed_file)
+                    db.commit()
+                finally:
+                    db.close()
+            except Exception as db_error:
+                logger.warning(f"Failed to record download error in database: {db_error}")
+            return None
+        except Exception as e:
+            logger.error(f"Unexpected error downloading {url}: {e}", exc_info=True)
             return None
 
     def _is_xml_content(self, content: str, url: str) -> bool:

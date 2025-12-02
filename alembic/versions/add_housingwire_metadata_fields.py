@@ -12,10 +12,10 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 # revision identifiers, used by Alembic.
-REVISION = "a1b2c3d4e5f6"
-DOWN_REVISION = "1d707375b025"
-BRANCH_LABELS = None
-DEPENDS_ON = None
+revision = "a1b2c3d4e5f6"
+down_revision = "3d81df21d9f9"
+branch_labels = None
+depends_on = None
 
 
 def upgrade() -> None:

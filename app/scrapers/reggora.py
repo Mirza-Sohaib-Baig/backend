@@ -20,7 +20,8 @@ from app.core.database import SessionLocal
 from app.core.logging_config import get_logger
 from app.models.scraper_specific import ReggoraSitemapUrl, ReggoraResource
 
-logger = get_logger(__name__)
+# Use scraper-specific logger for better debugging
+logger = get_logger("app.scrapers.reggora")
 
 
 class ReggoraScraper(BaseScraper):

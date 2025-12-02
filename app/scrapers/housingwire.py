@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 import requests
 from bs4 import BeautifulSoup, Tag
 from dateutil import parser as date_parser
+from sqlalchemy import desc
 
 from app.scrapers.base import BaseScraper, ScraperResult
 from app.core.config import settings
@@ -21,7 +22,8 @@ from app.core.logging_config import get_logger
 from app.models.scraper_specific import HousingWireSitemapUrl, HousingWireArticle
 from app.scrapers.housingwire_auth import setup_authentication
 
-logger = get_logger(__name__)
+# Use scraper-specific logger for better debugging
+logger = get_logger("app.scrapers.housingwire")
 
 
 class HousingWireScraper(BaseScraper):
@@ -145,8 +147,13 @@ class HousingWireScraper(BaseScraper):
             return self._filter_already_scraped(self._urls_cache)
 
         logger.info("Fetching URLs from HousingWire sitemap...")
-        urls = self._fetch_urls_from_sitemap()
-        logger.info("Fetched %d URLs from sitemap/database", len(urls))
+        try:
+            urls = self._fetch_urls_from_sitemap()
+            logger.info("✓ Successfully fetched %d URLs from sitemap/database", len(urls))
+        except Exception as e:
+            logger.error("✗ Error fetching URLs from sitemap: %s", e, exc_info=True)
+            # Return empty list to prevent job from hanging
+            return []
         self._urls_cache = urls
 
         if not urls:
@@ -178,9 +185,18 @@ class HousingWireScraper(BaseScraper):
         db = SessionLocal()
         try:
             # FIRST: Check if we have cached URLs - prefer using cache to avoid rate limiting
-            cached_urls = db.query(HousingWireSitemapUrl.page_url).all()
+            # Order by last_modified from sitemap (descending) - this puts 2025 articles first, then 2024, etc.
+            # The sitemap's last_modified date is the best indicator of article recency
+            cached_urls = (
+                db.query(HousingWireSitemapUrl.page_url)
+                .order_by(desc(HousingWireSitemapUrl.last_modified).nulls_last())
+                .all()
+            )
             if cached_urls:
-                logger.info("Found %d cached URLs in database, using cache to avoid rate limiting", len(cached_urls))
+                logger.info(
+                    "Found %d cached URLs in database, using cache to avoid rate limiting (ordered by sitemap last_modified, newest first: 2025 -> 2024 -> ...)",
+                    len(cached_urls)
+                )
                 # Return cached URLs immediately - don't try to fetch sitemap if we have cache
                 # This prevents rate limiting issues
                 return [url[0] for url in cached_urls]
@@ -218,9 +234,13 @@ class HousingWireScraper(BaseScraper):
                         # Wait a bit for cache to be populated
                         time.sleep(30)
                         # Try cache again
-                        cached_urls = db.query(HousingWireSitemapUrl.page_url).all()
+                        cached_urls = (
+                            db.query(HousingWireSitemapUrl.page_url)
+                            .order_by(desc(HousingWireSitemapUrl.last_modified).nulls_last())
+                            .all()
+                        )
                         if cached_urls:
-                            logger.info("Using %d cached URLs from database (populated by another job)", len(cached_urls))
+                            logger.info("Using %d cached URLs from database (populated by another job, ordered by sitemap last_modified)", len(cached_urls))
                             return [url[0] for url in cached_urls]
                 except (ValueError, TypeError, AttributeError):
                     pass  # Invalid timestamp, continue with fetch
@@ -248,17 +268,25 @@ class HousingWireScraper(BaseScraper):
                     time.sleep(wait_interval)
                     waited += wait_interval
                     # Check cache again - another job might have populated it
-                    cached_urls = db.query(HousingWireSitemapUrl.page_url).all()
+                    cached_urls = (
+                        db.query(HousingWireSitemapUrl.page_url)
+                        .order_by(desc(HousingWireSitemapUrl.last_modified).nulls_last())
+                        .all()
+                    )
                     if cached_urls:
-                        logger.info("Found %d cached URLs while waiting for lock, using cache instead", len(cached_urls))
+                        logger.info("Found %d cached URLs while waiting for lock, using cache instead (ordered by sitemap last_modified)", len(cached_urls))
                         return [url[0] for url in cached_urls]
             
             if not lock_acquired:
                 logger.warning("Could not acquire sitemap fetch lock after %d seconds, using cached URLs from database", max_wait)
                 # Fall back to cached URLs
-                cached_urls = db.query(HousingWireSitemapUrl.page_url).all()
+                cached_urls = (
+                    db.query(HousingWireSitemapUrl.page_url)
+                    .order_by(desc(HousingWireSitemapUrl.last_modified).nulls_last())
+                    .all()
+                )
                 if cached_urls:
-                    logger.info("Using %d cached URLs from database", len(cached_urls))
+                    logger.info("Using %d cached URLs from database (ordered by sitemap last_modified)", len(cached_urls))
                     return [url[0] for url in cached_urls]
                 else:
                     logger.error("No cached URLs available in database and could not fetch sitemap")
@@ -266,13 +294,20 @@ class HousingWireScraper(BaseScraper):
 
             try:
                 # Get sitemap URLs from index
+                logger.info("Fetching sitemap index from %s...", self.sitemap_index_url)
                 sitemap_urls = self._get_sitemap_urls(self.sitemap_index_url)
+                logger.info("✓ Retrieved %d sitemap URLs from index", len(sitemap_urls) if sitemap_urls else 0)
+                
                 if not sitemap_urls:
                     logger.warning("No sitemaps found in index, using cached URLs from database")
                     # Try to get URLs from database cache
-                    cached_urls = db.query(HousingWireSitemapUrl.page_url).all()
+                    cached_urls = (
+                        db.query(HousingWireSitemapUrl.page_url)
+                        .order_by(desc(HousingWireSitemapUrl.last_modified).nulls_last())
+                        .all()
+                    )
                     if cached_urls:
-                        logger.info("Using %d cached URLs from database", len(cached_urls))
+                        logger.info("Using %d cached URLs from database (ordered by sitemap last_modified)", len(cached_urls))
                         return [url[0] for url in cached_urls]
                     else:
                         logger.error("No sitemaps found and no cached URLs available")
@@ -280,11 +315,13 @@ class HousingWireScraper(BaseScraper):
 
                 # Filter for post sitemaps
                 post_sitemaps = [url for url in sitemap_urls if "post-sitemap" in url]
-                logger.info("Found %d post sitemaps", len(post_sitemaps))
+                logger.info("Found %d post sitemaps (out of %d total sitemaps)", len(post_sitemaps), len(sitemap_urls))
 
                 # Fetch URLs from each post sitemap
+                logger.info("Starting to fetch URLs from %d post sitemaps...", len(post_sitemaps))
                 for idx, sitemap_url in enumerate(post_sitemaps):
                     try:
+                        logger.debug("Fetching sitemap %d/%d: %s", idx + 1, len(post_sitemaps), sitemap_url)
                         urls_data = self._get_urls_from_sitemap(sitemap_url)
                         if urls_data:
                             for url_data in urls_data:
@@ -297,36 +334,46 @@ class HousingWireScraper(BaseScraper):
                                         )
                                     )
                             logger.info(
-                                "Fetched %d URLs from %s", len(urls_data), sitemap_url
+                                "✓ Fetched %d URLs from sitemap %d/%d (%s)", 
+                                len(urls_data), idx + 1, len(post_sitemaps), sitemap_url
                             )
                         else:
-                            logger.warning("No URLs fetched from %s (may have been rate limited)", sitemap_url)
+                            logger.warning("✗ No URLs fetched from sitemap %d/%d: %s (may have been rate limited)", 
+                                         idx + 1, len(post_sitemaps), sitemap_url)
                         
                         # Increased delay between sitemaps to avoid rate limiting
                         # Longer delay every 10 sitemaps to give server a break
                         if (idx + 1) % 10 == 0:
-                            logger.info("Processed %d sitemaps, taking longer break...", idx + 1)
+                            logger.info("Processed %d/%d sitemaps, taking longer break...", idx + 1, len(post_sitemaps))
                             time.sleep(10)  # Longer break every 10 sitemaps
                         else:
                             time.sleep(3)  # Increased from 1s to 3s between sitemaps
                     except requests.RequestException as e:
-                        logger.error("Error fetching sitemap %s: %s", sitemap_url, e)
+                        logger.error("✗ Error fetching sitemap %d/%d (%s): %s", idx + 1, len(post_sitemaps), sitemap_url, e)
                         # Continue with next sitemap instead of failing completely
                         time.sleep(5)  # Wait before trying next sitemap
+                
+                logger.info("✓ Completed fetching URLs from all %d post sitemaps. Total URLs collected: %d", 
+                          len(post_sitemaps), len(all_urls_data))
 
             except requests.RequestException as e:
                 logger.error("Error fetching sitemap index: %s", e)
                 # Try to get URLs from database cache
                 logger.info("Falling back to cached URLs from database...")
-                cached_urls = db.query(HousingWireSitemapUrl.page_url).all()
+                cached_urls = (
+                    db.query(HousingWireSitemapUrl.page_url)
+                    .order_by(desc(HousingWireSitemapUrl.last_modified).nulls_last())
+                    .all()
+                )
                 if cached_urls:
-                    logger.info("Using %d cached URLs from database after sitemap fetch error", len(cached_urls))
+                    logger.info("Using %d cached URLs from database after sitemap fetch error (ordered by sitemap last_modified)", len(cached_urls))
                     return [url[0] for url in cached_urls]
                 else:
                     logger.error("No cached URLs available in database")
                     return []
 
             # Store URLs in database
+            logger.info("Storing %d URLs in database...", len(all_urls_data))
             # First, get all existing URLs in a single query for efficiency
             existing_urls = set(
                 url[0] for url in db.query(HousingWireSitemapUrl.page_url).all()
@@ -335,42 +382,49 @@ class HousingWireScraper(BaseScraper):
             stored_count = 0
             from sqlalchemy.exc import IntegrityError
             
-            for page_url, sitemap_url, lastmod in all_urls_data:
-                # Skip if already exists (check in-memory set first for speed)
-                if page_url in existing_urls:
-                    continue
+            # Process in chunks to avoid memory issues and provide progress updates
+            chunk_size = 1000
+            for chunk_start in range(0, len(all_urls_data), chunk_size):
+                chunk_end = min(chunk_start + chunk_size, len(all_urls_data))
+                chunk = all_urls_data[chunk_start:chunk_end]
+                logger.info("Processing URL chunk %d-%d of %d...", chunk_start + 1, chunk_end, len(all_urls_data))
+                
+                for page_url, sitemap_url, lastmod in chunk:
+                    # Skip if already exists (check in-memory set first for speed)
+                    if page_url in existing_urls:
+                        continue
                     
-                try:
-                    lastmod_dt = None
-                    if lastmod:
-                        try:
-                            lastmod_dt = date_parser.parse(lastmod)
-                        except (ValueError, TypeError):
-                            pass
+                    try:
+                        lastmod_dt = None
+                        if lastmod:
+                            try:
+                                lastmod_dt = date_parser.parse(lastmod)
+                            except (ValueError, TypeError):
+                                pass
 
-                    sitemap_entry = HousingWireSitemapUrl(
-                        sitemap_url=sitemap_url,
-                        page_url=page_url,
-                        last_modified=lastmod_dt,
-                    )
-                    db.add(sitemap_entry)
-                    stored_count += 1
-                    # Add to set to avoid duplicates in same batch
-                    existing_urls.add(page_url)
-                except IntegrityError:
-                    # Handle race condition: another process inserted this URL
-                    db.rollback()
-                    # Re-query to get updated set
-                    existing_urls = set(
-                        url[0] for url in db.query(HousingWireSitemapUrl.page_url).all()
-                    )
-                    logger.debug("Duplicate URL detected (race condition): %s", page_url)
-                    continue
-                except Exception as e:
-                    logger.error("Error storing sitemap URL %s: %s", page_url, e)
-                    db.rollback()
-                    # Continue with next URL instead of failing completely
-                    continue
+                        sitemap_entry = HousingWireSitemapUrl(
+                            sitemap_url=sitemap_url,
+                            page_url=page_url,
+                            last_modified=lastmod_dt,
+                        )
+                        db.add(sitemap_entry)
+                        stored_count += 1
+                        # Add to set to avoid duplicates in same batch
+                        existing_urls.add(page_url)
+                    except IntegrityError:
+                        # Handle race condition: another process inserted this URL
+                        db.rollback()
+                        # Re-query to get updated set
+                        existing_urls = set(
+                            url[0] for url in db.query(HousingWireSitemapUrl.page_url).all()
+                        )
+                        logger.debug("Duplicate URL detected (race condition): %s", page_url)
+                        continue
+                    except Exception as e:
+                        logger.error("Error storing sitemap URL %s: %s", page_url, e)
+                        db.rollback()
+                        # Continue with next URL instead of failing completely
+                        continue
 
             try:
                 db.commit()
@@ -381,9 +435,18 @@ class HousingWireScraper(BaseScraper):
                 logger.warning("Commit failed due to duplicate URLs (race condition), continuing with existing data: %s", str(e))
 
             # Get all URLs from database (including previously stored ones)
-            all_stored_urls = db.query(HousingWireSitemapUrl.page_url).all()
+            # Order by last_modified from sitemap (descending) - this puts 2025 articles first, then 2024, etc.
+            # The sitemap's last_modified date is the best indicator of article recency
+            all_stored_urls = (
+                db.query(HousingWireSitemapUrl.page_url)
+                .order_by(desc(HousingWireSitemapUrl.last_modified).nulls_last())
+                .all()
+            )
             unique_urls = [url[0] for url in all_stored_urls]
-            logger.info("Retrieved %d URLs from database cache", len(unique_urls))
+            logger.info(
+                "Retrieved %d URLs from database cache (ordered by sitemap last_modified, newest first: 2025 -> 2024 -> ...)",
+                len(unique_urls)
+            )
 
             # Mark that we successfully fetched sitemap (for other jobs to know)
             try:
@@ -870,13 +933,36 @@ class HousingWireScraper(BaseScraper):
 
             # ===== CATEGORIES EXTRACTION =====
             # Extract primary and secondary categories from multiple sources
-            # Priority: Breadcrumb (shows hierarchy) > Header links > JSON-LD > Meta tags > URL
+            # Priority: Body classes (category-*) > Breadcrumb > Header links > JSON-LD > Meta tags > URL
+            # Note: Skip "Uncategorized", "News", "Home" as these are generic placeholders
             categories = []
             breadcrumb_categories = []  # Categories from breadcrumb (most reliable for hierarchy)
             primary_category = None
             secondary_categories = []
             
-            # Method 1: Breadcrumb navigation (most reliable for hierarchy)
+            # Generic categories to skip (not real categories)
+            skip_categories = {"Uncategorized", "News", "Home", "Articles", "Article"}
+            
+            # Method 1: Extract from body/article class attributes (most reliable for old articles)
+            # Look for classes like "category-contributors", "category-mortgage", etc.
+            body_elem = soup.find("body") or soup.find("article") or soup.find("div", class_=re.compile("post-"))
+            if body_elem and isinstance(body_elem, Tag):
+                # Get all classes from body/article element
+                all_classes = body_elem.get("class", [])
+                if not isinstance(all_classes, list):
+                    all_classes = [all_classes] if all_classes else []
+                
+                for class_name in all_classes:
+                    if isinstance(class_name, str) and class_name.startswith("category-"):
+                        # Extract category name from class (e.g., "category-mortgage" -> "Mortgage")
+                        cat_name = class_name.replace("category-", "").replace("-", " ").title()
+                        # Handle special prefixes
+                        if cat_name.startswith("Tbd "):
+                            cat_name = cat_name[4:]  # Remove "Tbd " prefix
+                        if cat_name and cat_name not in categories and cat_name not in skip_categories:
+                            categories.append(cat_name)
+            
+            # Method 2: Breadcrumb navigation (shows hierarchy)
             # Look for breadcrumb in header: "The Builder's Daily > Policy"
             breadcrumb_container = soup.select_one("header .flex.flex-row.items-center.font-acumin.gap-2")
             if breadcrumb_container:
@@ -898,21 +984,37 @@ class HousingWireScraper(BaseScraper):
                                 elif cat_name:
                                     # Capitalize first letter
                                     cat_name = cat_name.replace("-", " ").title()
-                                if cat_name and cat_name not in breadcrumb_categories:
+                                if cat_name and cat_name not in breadcrumb_categories and cat_name not in skip_categories:
                                     breadcrumb_categories.append(cat_name)
-                        elif isinstance(text, str) and text and text not in ["News", "Home"]:
+                        elif isinstance(text, str) and text and text not in skip_categories:
                             # Direct category text in breadcrumb
                             if text not in breadcrumb_categories:
                                 breadcrumb_categories.append(text)
             
-            # If breadcrumb found, use it (last item is primary, earlier items are secondary)
+            # If breadcrumb found, merge with body classes (breadcrumb takes precedence for hierarchy)
             if breadcrumb_categories:
+                # Merge: breadcrumb categories first (they show hierarchy), then body classes
+                merged_categories = []
+                for cat in breadcrumb_categories:
+                    if cat not in merged_categories:
+                        merged_categories.append(cat)
+                for cat in categories:
+                    if cat not in merged_categories:
+                        merged_categories.append(cat)
+                categories = merged_categories
                 # Last category in breadcrumb is the most specific (primary)
                 primary_category = breadcrumb_categories[-1]
                 secondary_categories = breadcrumb_categories[:-1] if len(breadcrumb_categories) > 1 else []
-                categories = breadcrumb_categories
+                # Add body class categories to secondary if not already in primary
+                for cat in categories:
+                    if cat != primary_category and cat not in secondary_categories:
+                        secondary_categories.append(cat)
+            elif categories:
+                # Use body class categories (first is primary, rest are secondary)
+                primary_category = categories[0]
+                secondary_categories = categories[1:] if len(categories) > 1 else []
             else:
-                # Method 2: Header category links (alternative breadcrumb location)
+                # Method 3: Header category links (alternative breadcrumb location)
                 header_links = soup.select("header .text-14.font-acumin a")
                 for link in header_links:
                     if isinstance(link, Tag):
@@ -926,13 +1028,13 @@ class HousingWireScraper(BaseScraper):
                                     cat_name = cat_name[4:].title()
                                 elif cat_name:
                                     cat_name = cat_name.replace("-", " ").title()
-                                if cat_name and cat_name not in categories:
+                                if cat_name and cat_name not in categories and cat_name not in skip_categories:
                                     categories.append(cat_name)
-                        elif isinstance(text, str) and text and text not in ["News", "Home"]:
+                        elif isinstance(text, str) and text and text not in skip_categories:
                             if text not in categories:
                                 categories.append(text)
                 
-                # Method 3: JSON-LD articleSection
+                # Method 4: JSON-LD articleSection (skip "Uncategorized")
                 if not categories:
                     json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
                     if json_ld and isinstance(json_ld, Tag) and json_ld.string:
@@ -945,14 +1047,15 @@ class HousingWireScraper(BaseScraper):
                                         sections = item["articleSection"]
                                         if isinstance(sections, list):
                                             for section in sections:
-                                                if isinstance(section, str) and section and section not in categories:
+                                                if isinstance(section, str) and section and section not in categories and section not in skip_categories:
                                                     categories.append(section)
-                                        elif isinstance(sections, str) and sections not in categories:
-                                            categories.append(sections)
+                                        elif isinstance(sections, str) and sections not in skip_categories:
+                                            if sections not in categories:
+                                                categories.append(sections)
                         except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
                             pass
                 
-                # Method 4: Meta tags
+                # Method 5: Meta tags (skip "Uncategorized")
                 if not categories:
                     meta_section = soup.find("meta", property="article:section")
                     if meta_section and isinstance(meta_section, Tag):
@@ -961,10 +1064,10 @@ class HousingWireScraper(BaseScraper):
                             # Can be comma-separated: "Policy, The Builder's Daily"
                             for section in section_content.split(","):
                                 section = section.strip()
-                                if section and section not in categories:
+                                if section and section not in categories and section not in skip_categories:
                                     categories.append(section)
                 
-                # Method 5: URL path (fallback)
+                # Method 6: URL path (fallback)
                 if not categories:
                     parsed_url = urlparse(url)
                     path_parts = parsed_url.path.split("/")
@@ -972,7 +1075,9 @@ class HousingWireScraper(BaseScraper):
                         cat_index = path_parts.index("category")
                         if cat_index + 1 < len(path_parts):
                             cat_name = path_parts[cat_index + 1]
-                            if cat_name and cat_name not in categories:
+                            if cat_name and cat_name not in categories and cat_name not in skip_categories:
+                                # Format category name
+                                cat_name = cat_name.replace("-", " ").title()
                                 categories.append(cat_name)
                 
                 # Determine primary and secondary categories
@@ -1212,12 +1317,30 @@ class HousingWireScraper(BaseScraper):
 
     def scrape_batch(self, urls: List[str]) -> List[ScraperResult]:
         """Scrape multiple URLs"""
-        results = []
         delay = settings.get_scraper_delay("housingwire")
+        results = []
+        total = len(urls)
+        
+        logger.info(f"Starting to scrape batch of {total} URLs (delay: {delay}s between requests)")
 
-        for url in urls:
-            result = self.scrape_url(url)
-            results.append(result)
-            time.sleep(delay)
-
+        for idx, url in enumerate(urls, 1):
+            logger.debug(f"Scraping URL {idx}/{total}: {url[:80]}...")
+            try:
+                result = self.scrape_url(url)
+                results.append(result)
+                if result.success:
+                    logger.debug(f"✓ Successfully scraped URL {idx}/{total}")
+                else:
+                    logger.warning(f"✗ Failed to scrape URL {idx}/{total}: {result.error}")
+            except Exception as e:
+                logger.error(f"✗ Exception scraping URL {idx}/{total}: {e}", exc_info=True)
+                results.append(ScraperResult(url=url, success=False, error=str(e)))
+            
+            # Sleep between requests (except for last one)
+            if idx < total:
+                time.sleep(delay)
+        
+        success_count = len([r for r in results if r.success])
+        failed_count = len([r for r in results if not r.success])
+        logger.info(f"Batch scraping completed: {success_count} succeeded, {failed_count} failed out of {total}")
         return results

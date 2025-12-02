@@ -416,9 +416,13 @@ class ScraperService:
         job.last_run_at = datetime.utcnow()
         db.commit()
 
+        # Get scraper-specific logger for better debugging
+        scraper_logger = get_logger(f"app.scrapers.{job.scraper_type.value}")
+        
         try:
             # Get scraper instance
             scraper = ScraperFactory.create_scraper(job.scraper_type, job.config)
+            scraper_logger.info(f"Scraper instance created for job {job_id}")
 
             # Get URLs to scrape
             # Use get_or_create pattern to avoid duplicate key errors
@@ -428,8 +432,24 @@ class ScraperService:
                 .first()
             )
 
-            if cursor_state and cursor_state.last_url:
-                # Resume from cursor
+            # Check if we should resume from previous job or start fresh
+            # Resume only if cursor exists AND we have a last_url (meaning previous job didn't complete)
+            should_resume = (
+                cursor_state 
+                and cursor_state.last_url 
+                and cursor_state.last_position is not None
+                and cursor_state.last_position > 0
+            )
+            
+            if should_resume:
+                # Resume from where previous job left off
+                scraper_logger.info(
+                    f"Resuming job {job_id} from previous position: URL {cursor_state.last_position + 1} "
+                    f"(last URL: {cursor_state.last_url[:80]}...)"
+                )
+                logger.info(
+                    f"[{job.scraper_type.value}] Resuming job {job_id} from position {cursor_state.last_position + 1}"
+                )
                 urls = scraper.resume_from_cursor(
                     {
                         "last_url": cursor_state.last_url,
@@ -437,9 +457,38 @@ class ScraperService:
                         "progress_data": cursor_state.progress_data or {},
                     }
                 )
+                scraper_logger.info(f"Resumed with {len(urls)} URLs remaining to scrape")
             else:
-                # Start fresh - get URLs first
-                urls = scraper.get_initial_urls()
+                # Start fresh - get URLs dynamically (filters out already-scraped URLs)
+                scraper_logger.info(
+                    f"Starting fresh job {job_id} - fetching URLs dynamically (will skip already-scraped URLs)"
+                )
+                logger.info(
+                    f"[{job.scraper_type.value}] Starting fresh job {job_id} - fetching URLs from sitemap"
+                )
+                scraper_logger.info("Calling scraper.get_initial_urls() to fetch URLs...")
+                try:
+                    urls = scraper.get_initial_urls()
+                    scraper_logger.info(f"✓ Successfully fetched {len(urls)} URLs to scrape (already-scraped URLs filtered out)")
+                    logger.info(f"[{job.scraper_type.value}] Fetched {len(urls)} URLs for job {job_id}")
+                except Exception as e:
+                    scraper_logger.error(f"✗ Error fetching URLs: {e}", exc_info=True)
+                    logger.error(f"[{job.scraper_type.value}] Error fetching URLs for job {job_id}: {e}", exc_info=True)
+                    raise
+                
+                if not urls:
+                    scraper_logger.warning(f"No URLs to scrape - all URLs may have already been scraped")
+                    logger.warning(f"[{job.scraper_type.value}] No URLs to scrape for job {job_id}")
+                    # Mark job as completed if no URLs to scrape
+                    task_run.status = TaskRunStatus.COMPLETED
+                    task_run.completed_at = datetime.utcnow()
+                    task_run.items_scraped = 0
+                    task_run.items_failed = 0
+                    task_run.logs = [{"message": "No URLs to scrape - all URLs already scraped", "timestamp": datetime.utcnow().isoformat()}]
+                    job.status = JobStatus.COMPLETED
+                    db.commit()
+                    scraper_logger.info("Job marked as completed - no URLs to scrape")
+                    return task_run
 
                 # Create or update cursor state
                 if cursor_state:
@@ -450,8 +499,8 @@ class ScraperService:
                     cursor_state.completed_items = 0
                     cursor_state.failed_items = 0
                     cursor_state.progress_data = None
-                else:
-                    # Try to create new cursor state with proper error handling
+                elif not should_resume:
+                    # Try to create new cursor state with proper error handling (only if not resuming)
                     try:
                         cursor_state = ScraperCursorState(
                             job_id=job_id,
@@ -472,8 +521,8 @@ class ScraperService:
                                 .filter(ScraperCursorState.job_id == job_id)
                                 .first()
                             )
-                            if cursor_state:
-                                # Update existing one
+                            if cursor_state and not should_resume:
+                                # Update existing one (only if not resuming)
                                 cursor_state.total_items = len(urls)
                                 cursor_state.last_url = None
                                 cursor_state.last_position = 0
@@ -492,6 +541,20 @@ class ScraperService:
                 if cursor_state:
                     db.refresh(cursor_state)
 
+            # Ensure we have URLs before proceeding to batch processing
+            if not urls or len(urls) == 0:
+                scraper_logger.warning("No URLs to scrape after fetching - job will complete with no items")
+                logger.warning(f"[{job.scraper_type.value}] No URLs to scrape for job {job_id} after fetch")
+                task_run.status = TaskRunStatus.COMPLETED
+                task_run.completed_at = datetime.utcnow()
+                task_run.items_scraped = 0
+                task_run.items_failed = 0
+                task_run.logs = [{"message": "No URLs to scrape", "timestamp": datetime.utcnow().isoformat()}]
+                job.status = JobStatus.COMPLETED
+                db.commit()
+                scraper_logger.info("Job completed - no URLs to scrape")
+                return task_run
+
             # Scrape URLs in batches to handle large websites
             # Use config from job, or scraper-specific config, or default
             if job.config and "batch_size" in job.config:
@@ -500,8 +563,20 @@ class ScraperService:
                 batch_size = settings.get_scraper_batch_size(job.scraper_type.value)
 
             total_urls = len(urls)
+            scraper_logger.info(
+                f"═══════════════════════════════════════════════════════════════"
+            )
+            scraper_logger.info(
+                f"Job {job_id} ({job.name}) - Starting to scrape {total_urls} URLs in batches of {batch_size}"
+            )
+            scraper_logger.info(
+                f"Scraper: {job.scraper_type.value} | Job ID: {job_id} | Task Run ID: {task_run.id}"
+            )
+            scraper_logger.info(
+                f"═══════════════════════════════════════════════════════════════"
+            )
             logger.info(
-                f"Starting to scrape {total_urls} URLs in batches of {batch_size}"
+                f"[{job.scraper_type.value}] Starting to scrape {total_urls} URLs in batches of {batch_size}"
             )
 
             items_scraped = 0
@@ -509,16 +584,36 @@ class ScraperService:
             logs = []
 
             # Process URLs in batches
+            scraper_logger.info(f"Starting batch processing: {total_urls} URLs in {((total_urls + batch_size - 1) // batch_size)} batches")
             for batch_start in range(0, total_urls, batch_size):
                 batch_end = min(batch_start + batch_size, total_urls)
                 batch_urls = urls[batch_start:batch_end]
 
+                batch_num = batch_start//batch_size + 1
+                total_batches = (total_urls + batch_size - 1) // batch_size
+                progress_pct = (batch_start / total_urls * 100) if total_urls > 0 else 0
+                scraper_logger.info(
+                    f"Processing batch {batch_num}/{total_batches}: URLs {batch_start+1}-{batch_end} of {total_urls} "
+                    f"({progress_pct:.1f}% complete)"
+                )
                 logger.info(
-                    f"Processing batch {batch_start//batch_size + 1}: URLs {batch_start+1}-{batch_end} of {total_urls}"
+                    f"[{job.scraper_type.value}] Batch {batch_num}/{total_batches}: URLs {batch_start+1}-{batch_end} of {total_urls}"
                 )
 
-                # Scrape batch
-                batch_results = scraper.scrape_batch(batch_urls)
+                # Scrape batch with error handling
+                scraper_logger.info(f"Calling scraper.scrape_batch() for batch {batch_num}...")
+                try:
+                    batch_results = scraper.scrape_batch(batch_urls)
+                    scraper_logger.info(f"✓ Batch {batch_num} scraping completed: {len(batch_results)} results")
+                except Exception as e:
+                    scraper_logger.error(f"✗ Error in batch {batch_num}: {e}", exc_info=True)
+                    logger.error(f"[{job.scraper_type.value}] Error scraping batch {batch_num}: {e}", exc_info=True)
+                    # Create failed results for this batch
+                    batch_results = [
+                        ScraperResult(url=url, success=False, error=f"Batch processing error: {str(e)}")
+                        for url in batch_urls
+                    ]
+                    items_failed += len(batch_results)
 
                 # Save results
                 for i, result in enumerate(batch_results):
@@ -635,8 +730,13 @@ class ScraperService:
                         db.rollback()
 
                 # Log batch progress
+                batch_num = batch_start//batch_size + 1
+                total_batches = (total_urls + batch_size - 1) // batch_size
+                scraper_logger.info(
+                    f"Batch {batch_num}/{total_batches} completed: {items_scraped} scraped, {items_failed} failed so far"
+                )
                 logger.info(
-                    f"Batch completed: {items_scraped} scraped, {items_failed} failed so far"
+                    f"[{job.scraper_type.value}] Batch {batch_num}/{total_batches} completed: {items_scraped} scraped, {items_failed} failed"
                 )
 
             # Update task run
@@ -645,6 +745,15 @@ class ScraperService:
             task_run.items_scraped = items_scraped
             task_run.items_failed = items_failed
             task_run.logs = logs
+            
+            # Update cursor state to mark completion (reset for next job to start fresh)
+            if cursor_state:
+                cursor_state.completed_items = items_scraped
+                cursor_state.failed_items = items_failed
+                cursor_state.last_url = None  # Reset to allow next job to start fresh
+                cursor_state.last_position = 0
+                db.commit()
+            
             db.commit()
 
             # Update job status
@@ -655,12 +764,28 @@ class ScraperService:
             if hasattr(scraper, 'save_session'):
                 try:
                     scraper.save_session()
-                    logger.info("Authentication session saved for scraper")
+                    scraper_logger.info("Authentication session saved for scraper")
+                    logger.info(f"[{job.scraper_type.value}] Authentication session saved")
                 except Exception as e:
-                    logger.warning(f"Failed to save authentication session: {e}")
+                    scraper_logger.warning(f"Failed to save authentication session: {e}")
+                    logger.warning(f"[{job.scraper_type.value}] Failed to save authentication session: {e}")
 
+            # Log completion summary
+            success_rate = (items_scraped/total_urls*100) if total_urls > 0 else 0
+            scraper_logger.info(
+                f"═══════════════════════════════════════════════════════════════"
+            )
+            scraper_logger.info(
+                f"Job {job_id} ({job.name}) - COMPLETED"
+            )
+            scraper_logger.info(
+                f"Total URLs: {total_urls} | Scraped: {items_scraped} | Failed: {items_failed} | Success Rate: {success_rate:.1f}%"
+            )
+            scraper_logger.info(
+                f"═══════════════════════════════════════════════════════════════"
+            )
             logger.info(
-                f"Job {job_id} completed: {items_scraped} scraped, {items_failed} failed"
+                f"[{job.scraper_type.value}] Job {job_id} completed: {items_scraped} scraped, {items_failed} failed out of {total_urls} URLs ({success_rate:.1f}% success rate)"
             )
 
         except Exception as e:

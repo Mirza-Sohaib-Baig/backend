@@ -6,6 +6,8 @@ import logging
 import logging.handlers
 import os
 import sys
+import shutil
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -16,6 +18,111 @@ try:
     COLORAMA_AVAILABLE = True
 except ImportError:
     COLORAMA_AVAILABLE = False
+
+
+class WindowsCompatibleTimedRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
+    """
+    Windows-compatible TimedRotatingFileHandler that handles file locking issues.
+    
+    On Windows, file rotation can fail if the file is locked by another process.
+    This handler closes the file stream before rotation and uses shutil.move()
+    with retry logic to handle file locking gracefully.
+    """
+    
+    # Class variable to track last rotation warning time per file
+    _last_warning_time = {}
+    
+    def doRollover(self):
+        """
+        Do a rollover, as described in __init__.doc.
+        Windows-compatible version that handles file locking.
+        """
+        if self.stream:
+            self.stream.close()
+            self.stream = None
+        
+        # Get the time that this sequence started at and make it a TimeTuple
+        currentTime = int(time.time())
+        dstNow = time.localtime(currentTime)[-1]
+        t = self.rolloverAt - self.interval
+        if self.utc:
+            timeTuple = time.gmtime(t)
+        else:
+            timeTuple = time.localtime(t)
+            dstThen = timeTuple[-1]
+            if dstNow != dstThen:
+                if dstNow:
+                    addend = 3600
+                else:
+                    addend = -3600
+                timeTuple = time.localtime(t + addend)
+        
+        dfn = self.rotation_filename(self.baseFilename + "." + time.strftime(self.suffix, timeTuple))
+        
+        if os.path.exists(self.baseFilename):
+            # Try to rotate the file with retry logic for Windows
+            max_retries = 5
+            retry_delay = 0.1
+            
+            for attempt in range(max_retries):
+                try:
+                    # Use shutil.move instead of os.rename for better Windows compatibility
+                    if os.path.exists(dfn):
+                        os.remove(dfn)
+                    shutil.move(self.baseFilename, dfn)
+                    break
+                except (OSError, PermissionError) as e:
+                    if attempt < max_retries - 1:
+                        time.sleep(retry_delay)
+                        retry_delay *= 2  # Exponential backoff
+                    else:
+                        # If rotation fails, only log once per hour per file to avoid spam
+                        # This prevents the entire logging system from breaking
+                        current_time = time.time()
+                        last_warning = self._last_warning_time.get(self.baseFilename, 0)
+                        
+                        # Only log warning if it's been more than 1 hour since last warning for this file
+                        if current_time - last_warning > 3600:
+                            self._last_warning_time[self.baseFilename] = current_time
+                            try:
+                                # Try to log the error using the root logger at DEBUG level
+                                # This way it won't spam but can be enabled if needed
+                                root_logger = logging.getLogger()
+                                if root_logger.handlers:
+                                    # Use DEBUG level to reduce noise - can be enabled if needed
+                                    root_logger.debug(
+                                        f"Failed to rotate log file {self.baseFilename} after {max_retries} attempts: {e}. "
+                                        "Continuing with current log file. (This warning is throttled to once per hour)"
+                                    )
+                            except Exception:
+                                # Silently ignore if logging fails - rotation failure is non-critical
+                                pass
+        
+        if self.backupCount > 0:
+            for s in self.getFilesToDelete():
+                try:
+                    os.remove(s)
+                except (OSError, PermissionError):
+                    # Silently ignore deletion errors
+                    pass
+        
+        if not self.delay:
+            self.stream = self._open()
+        
+        newRolloverAt = self.computeRollover(currentTime)
+        while newRolloverAt <= currentTime:
+            newRolloverAt = newRolloverAt + self.interval
+        # If DST changes and midnight or weekly rollover, adjust for this.
+        if (self.when == 'MIDNIGHT' or self.when.startswith('W')) and not self.utc:
+            dstAtRollover = time.localtime(newRolloverAt)[-1]
+            dstNow = time.localtime(currentTime)[-1]
+            if dstNow != dstAtRollover:
+                if not dstNow:  # DST kicks in before next rollover, so we need to deduct an hour
+                    addend = -3600
+                else:  # DST bows out before next rollover, so we need to add an hour
+                    addend = 3600
+                newRolloverAt += addend
+        self.rolloverAt = newRolloverAt
 
 
 def setup_logging(
@@ -89,7 +196,7 @@ def setup_logging(
     
     # File handler for general app logs with rotation
     app_log_file = log_path / "app.log"
-    app_handler = logging.handlers.TimedRotatingFileHandler(
+    app_handler = WindowsCompatibleTimedRotatingFileHandler(
         filename=str(app_log_file),
         when=log_rotation,
         interval=1,
@@ -102,7 +209,7 @@ def setup_logging(
     
     # File handler for error logs only
     error_log_file = log_path / "error.log"
-    error_handler = logging.handlers.TimedRotatingFileHandler(
+    error_handler = WindowsCompatibleTimedRotatingFileHandler(
         filename=str(error_log_file),
         when=log_rotation,
         interval=1,
@@ -113,26 +220,32 @@ def setup_logging(
     error_handler.setFormatter(file_formatter)
     root_logger.addHandler(error_handler)
     
-    # Scraper-specific logger
-    scraper_logger = logging.getLogger("app.scrapers")
-    scraper_log_file = log_path / "scraper.log"
-    scraper_handler = logging.handlers.TimedRotatingFileHandler(
-        filename=str(scraper_log_file),
-        when=log_rotation,
-        interval=1,
-        backupCount=backup_count,
-        encoding='utf-8'
-    )
-    scraper_handler.setLevel(numeric_level)
-    scraper_handler.setFormatter(file_formatter)
-    scraper_logger.addHandler(scraper_handler)
-    scraper_logger.setLevel(numeric_level)
-    scraper_logger.propagate = False
+    # Individual scraper-specific loggers (no unified scraper.log to avoid confusion)
+    scrapers = ["housingwire", "fannie_mae", "reggora"]
+    for scraper_name in scrapers:
+        scraper_specific_logger = logging.getLogger(f"app.scrapers.{scraper_name}")
+        # Clear existing handlers to avoid duplicates if setup_logging is called multiple times
+        scraper_specific_logger.handlers.clear()
+        scraper_specific_log_file = log_path / f"{scraper_name}.log"
+        scraper_specific_handler = WindowsCompatibleTimedRotatingFileHandler(
+            filename=str(scraper_specific_log_file),
+            when=log_rotation,
+            interval=1,
+            backupCount=backup_count,
+            encoding='utf-8'
+        )
+        scraper_specific_handler.setLevel(numeric_level)
+        scraper_specific_handler.setFormatter(file_formatter)
+        scraper_specific_logger.addHandler(scraper_specific_handler)
+        scraper_specific_logger.setLevel(numeric_level)
+        scraper_specific_logger.propagate = False  # Don't propagate - each scraper has its own log file
     
     # API-specific logger
     api_logger = logging.getLogger("app.api")
+    # Clear existing handlers to avoid duplicates if setup_logging is called multiple times
+    api_logger.handlers.clear()
     api_log_file = log_path / "api.log"
-    api_handler = logging.handlers.TimedRotatingFileHandler(
+    api_handler = WindowsCompatibleTimedRotatingFileHandler(
         filename=str(api_log_file),
         when=log_rotation,
         interval=1,

@@ -38,7 +38,27 @@ def enqueue_scraping_job(job_id: int):
             logger.info(f"Job {job_id} is paused, skipping")
             return
 
-        logger.info(f"Enqueuing scheduled job {job_id}: {job.name}")
+        # Check if there's already a running job for this scraper type
+        # This prevents multiple concurrent jobs for the same scraper
+        running_job = db.query(ScrapingJob).filter(
+            ScrapingJob.scraper_type == job.scraper_type,
+            ScrapingJob.status == JobStatus.RUNNING,
+            ScrapingJob.id != job_id,  # Exclude current job
+            ScrapingJob.is_active == True
+        ).first()
+        
+        if running_job:
+            logger.info(
+                f"Job {job_id} ({job.name}) skipped - another job ({running_job.id}: {running_job.name}) "
+                f"is already running for scraper type {job.scraper_type.value}. "
+                f"Only one job per scraper type runs at a time."
+            )
+            # Update next_run_at to retry later (in 5 minutes)
+            job.next_run_at = datetime.utcnow() + timedelta(minutes=5)
+            db.commit()
+            return
+
+        logger.info(f"Enqueuing scheduled job {job_id}: {job.name} (scraper: {job.scraper_type.value})")
         
         # Get queue map (will initialize if needed)
         queue_map = get_queue_map()
@@ -51,6 +71,14 @@ def enqueue_scraping_job(job_id: int):
                 f"Available queues: {list(queue_map.keys())}"
             )
             return
+        
+        # Check if there are already jobs in the queue for this scraper type
+        queue_jobs = queue.jobs
+        if queue_jobs:
+            logger.info(
+                f"Queue {job.scraper_type.value} has {len(queue_jobs)} job(s) waiting. "
+                f"New job will be processed after existing jobs complete."
+            )
         
         # Enqueue job to RQ with retry support
         rq_job = queue.enqueue(

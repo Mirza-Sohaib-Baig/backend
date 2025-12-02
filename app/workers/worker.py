@@ -20,9 +20,11 @@ import os
 from rq import Worker, Queue, Connection
 from rq.worker import SimpleWorker
 from app.rq_config import get_redis_connection, get_queue_map
-from app.core.logging_config import get_logger
+from app.core.logging_config import setup_logging, get_logger
 from app.core.config import settings
 
+# Setup logging before creating logger
+setup_logging(log_level="DEBUG" if settings.DEBUG else "INFO")
 logger = get_logger(__name__)
 
 # Use SimpleWorker on Windows (threading-based) instead of default Worker (fork-based)
