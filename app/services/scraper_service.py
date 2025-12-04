@@ -22,7 +22,7 @@ from app.models.scraper_specific import (
     FannieMaePageDocument,
     HousingWireArticle,
     HousingWireTag,
-    HousingWireCategory,
+    HousingWireCategory,  # pyright: ignore[reportUnusedImport]
     housingwire_article_tags,
 )
 from app.scrapers.factory import ScraperFactory

@@ -531,3 +531,7 @@ Key migrations:
 - **Database level**: Column types, constraints, and foreign keys
 - **Business logic**: Service layer validation
 
+
+
+
+
