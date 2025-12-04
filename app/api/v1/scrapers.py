@@ -37,8 +37,8 @@ def run_scraper_now(
     db: Session = Depends(get_db),
 ):
     """Run a scraper immediately by enqueuing to RQ"""
-    # Set schedule_type: HOURLY for all scrapers (automatic scheduling)
-    schedule_type = ScheduleType.HOURLY
+    # Set schedule_type: MANUAL for one-time runs (prevents APScheduler scheduling)
+    schedule_type = ScheduleType.MANUAL
     schedule_config = {}
     
     # Create temporary job

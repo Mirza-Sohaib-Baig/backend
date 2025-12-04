@@ -40,7 +40,7 @@ def get_user_permissions(user: User, db: Session) -> Set[str]:
     if not user.roles and user.role:
         # This is a fallback for backward compatibility
         # In production, you should migrate users to the new role system
-        if user.role.value == "admin":
+        if user.role == "admin":
             return {perm.value for perm in PermissionEnum}
     
     return permissions
