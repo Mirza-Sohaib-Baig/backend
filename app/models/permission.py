@@ -24,6 +24,25 @@ user_role = Table(
     Column("role_id", Integer, ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
 )
 
+# Association table for User Permission Grants (additive - grants permissions beyond roles)
+user_permission_grant = Table(
+    "user_permission_grant",
+    Base.metadata,
+    Column("user_id", Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("permission_id", Integer, ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True),
+    Column("granted_at", DateTime(timezone=True), server_default=func.now()),
+)
+
+# Association table for User Permission Denials (subtractive - revokes permissions from roles)
+user_permission_denial = Table(
+    "user_permission_denial",
+    Base.metadata,
+    Column("user_id", Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("permission_id", Integer, ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True),
+    Column("denied_at", DateTime(timezone=True), server_default=func.now()),
+    Column("reason", Text, nullable=True),  # Optional: why was this denied?
+)
+
 
 class Permission(Base):
     """Permission model"""
@@ -39,6 +58,8 @@ class Permission(Base):
 
     # Relationships
     roles = relationship("Role", secondary=role_permission, back_populates="permissions")
+    granted_to_users = relationship("User", secondary="user_permission_grant", back_populates="granted_permissions")
+    denied_to_users = relationship("User", secondary="user_permission_denial", back_populates="denied_permissions")
 
     def __repr__(self):
         return f"<Permission(name='{self.name}')>"

@@ -89,3 +89,45 @@ class UserRoleResponse(BaseModel):
     class Config:
         from_attributes = True
 
+
+# User Permission Management Schemas
+class UserPermissionGrantResponse(BaseModel):
+    """Response schema for permission grant operation"""
+    user_id: int
+    permission_id: int
+    permission_name: str
+    message: str = "Permission granted successfully"
+
+
+class UserPermissionDenialResponse(BaseModel):
+    """Response schema for permission denial operation"""
+    user_id: int
+    permission_id: int
+    permission_name: str
+    reason: Optional[str] = None
+    message: str = "Permission denied successfully"
+
+
+class UserPermissionRevokeResponse(BaseModel):
+    """Response schema for permission revoke operation"""
+    user_id: int
+    permission_id: int
+    permission_name: str
+    message: str = "Permission grant/denial revoked successfully"
+
+
+class UserPermissionsResponse(BaseModel):
+    """User permissions response schema"""
+    user_id: int
+    roles: List[RoleResponse]
+    granted_permissions: List[PermissionResponse] = []
+    denied_permissions: List[PermissionResponse] = []
+    effective_permissions: List[str] = []  # Final computed permissions
+
+    class Config:
+        from_attributes = True
+
+
+class PermissionDenialRequest(BaseModel):
+    """Request schema for denying a permission"""
+    reason: Optional[str] = None

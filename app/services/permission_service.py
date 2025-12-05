@@ -231,3 +231,147 @@ class RoleService:
             return []
         return user.roles
 
+
+class UserPermissionService:
+    """Service for managing user-specific permission grants and denials"""
+
+    @staticmethod
+    def grant_permission_to_user(db: Session, user_id: int, permission_id: int) -> bool:
+        """
+        Grant a specific permission to a user (beyond their roles)
+        
+        Args:
+            db: Database session
+            user_id: User ID
+            permission_id: Permission ID to grant
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        user = db.query(User).filter(User.id == user_id).first()
+        permission = db.query(Permission).filter(Permission.id == permission_id).first()
+        
+        if not user or not permission:
+            return False
+        
+        # Remove from denials if it exists there (can't be both granted and denied)
+        if hasattr(user, 'denied_permissions') and permission in user.denied_permissions:
+            user.denied_permissions.remove(permission)
+        
+        # Add to grants if not already there
+        if hasattr(user, 'granted_permissions') and permission not in user.granted_permissions:
+            user.granted_permissions.append(permission)
+        
+        db.commit()
+        return True
+
+    @staticmethod
+    def deny_permission_from_user(db: Session, user_id: int, permission_id: int, reason: Optional[str] = None) -> bool:
+        """
+        Deny a specific permission from a user (even if they have it via role)
+        
+        Args:
+            db: Database session
+            user_id: User ID
+            permission_id: Permission ID to deny
+            reason: Optional reason for denial
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        from app.models.permission import user_permission_denial
+        
+        user = db.query(User).filter(User.id == user_id).first()
+        permission = db.query(Permission).filter(Permission.id == permission_id).first()
+        
+        if not user or not permission:
+            return False
+        
+        # Cannot deny permissions from superusers
+        if user.is_superuser:
+            raise ValueError("Cannot deny permissions from superusers")
+        
+        # Remove from grants if it exists there (can't be both granted and denied)
+        if hasattr(user, 'granted_permissions') and permission in user.granted_permissions:
+            user.granted_permissions.remove(permission)
+        
+        # Add to denials if not already there
+        if hasattr(user, 'denied_permissions') and permission not in user.denied_permissions:
+            user.denied_permissions.append(permission)
+            # Update reason if provided
+            if reason:
+                # Note: We need to update the association table directly for the reason field
+                # SQLAlchemy doesn't easily support updating association table fields
+                # We'll handle this in the API layer if needed
+                pass
+        
+        db.commit()
+        return True
+
+    @staticmethod
+    def revoke_permission_grant(db: Session, user_id: int, permission_id: int) -> bool:
+        """
+        Remove a permission grant from a user
+        
+        Args:
+            db: Database session
+            user_id: User ID
+            permission_id: Permission ID to revoke grant for
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        user = db.query(User).filter(User.id == user_id).first()
+        permission = db.query(Permission).filter(Permission.id == permission_id).first()
+        
+        if not user or not permission:
+            return False
+        
+        if hasattr(user, 'granted_permissions') and permission in user.granted_permissions:
+            user.granted_permissions.remove(permission)
+            db.commit()
+            return True
+        
+        return False
+
+    @staticmethod
+    def revoke_permission_denial(db: Session, user_id: int, permission_id: int) -> bool:
+        """
+        Remove a permission denial from a user (restore permission if they have it via role)
+        
+        Args:
+            db: Database session
+            user_id: User ID
+            permission_id: Permission ID to revoke denial for
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        user = db.query(User).filter(User.id == user_id).first()
+        permission = db.query(Permission).filter(Permission.id == permission_id).first()
+        
+        if not user or not permission:
+            return False
+        
+        if hasattr(user, 'denied_permissions') and permission in user.denied_permissions:
+            user.denied_permissions.remove(permission)
+            db.commit()
+            return True
+        
+        return False
+
+    @staticmethod
+    def get_user_granted_permissions(db: Session, user_id: int) -> List[Permission]:
+        """Get all permissions granted directly to a user"""
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            return []
+        return list(user.granted_permissions) if hasattr(user, 'granted_permissions') else []
+
+    @staticmethod
+    def get_user_denied_permissions(db: Session, user_id: int) -> List[Permission]:
+        """Get all permissions denied to a user"""
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            return []
+        return list(user.denied_permissions) if hasattr(user, 'denied_permissions') else []

@@ -3,7 +3,7 @@ Permission and Role management endpoints
 """
 
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Body
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -19,8 +19,13 @@ from app.schemas.permission import (
     RoleList,
     UserRoleAssign,
     UserRoleResponse,
+    UserPermissionGrantResponse,
+    UserPermissionDenialResponse,
+    UserPermissionRevokeResponse,
+    UserPermissionsResponse,
+    PermissionDenialRequest,
 )
-from app.services.permission_service import PermissionService, RoleService
+from app.services.permission_service import PermissionService, RoleService, UserPermissionService
 
 router = APIRouter()
 
@@ -207,5 +212,229 @@ def get_user_roles(
     return {
         "user_id": user.id,
         "roles": user.roles,
+    }
+
+
+# User Permission Management Endpoints
+@router.get("/me/permissions", response_model=List[str])
+def get_my_permissions(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Get current user's permissions (for frontend UI)"""
+    from app.core.rbac import get_user_permissions
+    permissions = get_user_permissions(current_user, db)
+    return list(permissions)
+
+
+@router.get("/users/{user_id}/permissions", response_model=UserPermissionsResponse)
+def get_user_permissions(
+    user_id: int,
+    current_user: User = Depends(require_permission(Permission.USER_READ)),
+    db: Session = Depends(get_db),
+):
+    """Get all permissions for a user (roles, grants, denials, and effective permissions)"""
+    from app.models.user import User as UserModel
+    from app.core.rbac import get_user_permissions as get_effective_permissions
+    
+    user = db.query(UserModel).filter(UserModel.id == user_id).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    
+    # Get effective permissions
+    effective_perms = get_effective_permissions(user, db)
+    
+    # Get granted and denied permissions
+    granted = UserPermissionService.get_user_granted_permissions(db, user_id)
+    denied = UserPermissionService.get_user_denied_permissions(db, user_id)
+    
+    return {
+        "user_id": user.id,
+        "roles": user.roles,
+        "granted_permissions": granted,
+        "denied_permissions": denied,
+        "effective_permissions": list(effective_perms),
+    }
+
+
+@router.post("/users/{user_id}/permissions/{permission_id}/grant", response_model=UserPermissionGrantResponse)
+def grant_permission_to_user(
+    user_id: int,
+    permission_id: int,
+    current_user: User = Depends(require_permission(Permission.USER_MANAGE_ROLES)),
+    db: Session = Depends(get_db),
+):
+    """Grant a specific permission to a user (beyond their roles)"""
+    from app.models.user import User as UserModel
+    from app.models.permission import Permission as PermissionModel
+    
+    user = db.query(UserModel).filter(UserModel.id == user_id).first()
+    permission = db.query(PermissionModel).filter(PermissionModel.id == permission_id).first()
+    
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    
+    if not permission:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Permission not found",
+        )
+    
+    success = UserPermissionService.grant_permission_to_user(db, user_id, permission_id)
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Failed to grant permission",
+        )
+    
+    return {
+        "user_id": user_id,
+        "permission_id": permission_id,
+        "permission_name": permission.name,
+        "message": "Permission granted successfully",
+    }
+
+
+@router.post("/users/{user_id}/permissions/{permission_id}/deny", response_model=UserPermissionDenialResponse)
+def deny_permission_from_user(
+    user_id: int,
+    permission_id: int,
+    denial_data: Optional[PermissionDenialRequest] = Body(None),
+    current_user: User = Depends(require_permission(Permission.USER_MANAGE_ROLES)),
+    db: Session = Depends(get_db),
+):
+    """Deny a specific permission from a user (even if they have it via role)"""
+    from app.models.user import User as UserModel
+    from app.models.permission import Permission as PermissionModel
+    
+    user = db.query(UserModel).filter(UserModel.id == user_id).first()
+    permission = db.query(PermissionModel).filter(PermissionModel.id == permission_id).first()
+    
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    
+    if not permission:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Permission not found",
+        )
+    
+    if user.is_superuser:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot deny permissions from superusers",
+        )
+    
+    reason = denial_data.reason if denial_data else None
+    try:
+        success = UserPermissionService.deny_permission_from_user(db, user_id, permission_id, reason)
+        if not success:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Failed to deny permission",
+            )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+    
+    return {
+        "user_id": user_id,
+        "permission_id": permission_id,
+        "permission_name": permission.name,
+        "reason": reason,
+        "message": "Permission denied successfully",
+    }
+
+
+@router.delete("/users/{user_id}/permissions/{permission_id}/grant", response_model=UserPermissionRevokeResponse)
+def revoke_permission_grant(
+    user_id: int,
+    permission_id: int,
+    current_user: User = Depends(require_permission(Permission.USER_MANAGE_ROLES)),
+    db: Session = Depends(get_db),
+):
+    """Remove a permission grant from a user"""
+    from app.models.user import User as UserModel
+    from app.models.permission import Permission as PermissionModel
+    
+    user = db.query(UserModel).filter(UserModel.id == user_id).first()
+    permission = db.query(PermissionModel).filter(PermissionModel.id == permission_id).first()
+    
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    
+    if not permission:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Permission not found",
+        )
+    
+    success = UserPermissionService.revoke_permission_grant(db, user_id, permission_id)
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Permission grant not found",
+        )
+    
+    return {
+        "user_id": user_id,
+        "permission_id": permission_id,
+        "permission_name": permission.name,
+        "message": "Permission grant revoked successfully",
+    }
+
+
+@router.delete("/users/{user_id}/permissions/{permission_id}/deny", response_model=UserPermissionRevokeResponse)
+def revoke_permission_denial(
+    user_id: int,
+    permission_id: int,
+    current_user: User = Depends(require_permission(Permission.USER_MANAGE_ROLES)),
+    db: Session = Depends(get_db),
+):
+    """Remove a permission denial from a user (restore permission if they have it via role)"""
+    from app.models.user import User as UserModel
+    from app.models.permission import Permission as PermissionModel
+    
+    user = db.query(UserModel).filter(UserModel.id == user_id).first()
+    permission = db.query(PermissionModel).filter(PermissionModel.id == permission_id).first()
+    
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    
+    if not permission:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Permission not found",
+        )
+    
+    success = UserPermissionService.revoke_permission_denial(db, user_id, permission_id)
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Permission denial not found",
+        )
+    
+    return {
+        "user_id": user_id,
+        "permission_id": permission_id,
+        "permission_name": permission.name,
+        "message": "Permission denial revoked successfully",
     }
 

@@ -94,25 +94,15 @@ def run_alembic_migrations():
 
 
 def init_permissions_and_roles():
-    """Initialize permissions and roles"""
+    """Initialize permissions and roles using seeders"""
     logger.info("Initializing permissions and roles...")
     try:
         from app.core.database import SessionLocal
-        from app.services.permission_service import PermissionService, RoleService
+        from app.seeders import run_all_seeders
         
         db = SessionLocal()
         try:
-            # Initialize permissions
-            PermissionService.initialize_permissions(db)
-            permissions = PermissionService.list_permissions(db)
-            logger.info(f"✓ Initialized {len(permissions)} permissions")
-            
-            # Initialize roles
-            RoleService.initialize_default_roles(db)
-            roles = RoleService.list_roles(db)
-            logger.info(f"✓ Initialized {len(roles)} roles")
-            
-            return True
+            return run_all_seeders(db=db, force=False)
         finally:
             db.close()
             

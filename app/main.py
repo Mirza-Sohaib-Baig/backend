@@ -16,8 +16,7 @@ from app.scheduler.scheduler import start_scheduler, shutdown_scheduler
 setup_logging(log_level="DEBUG" if settings.DEBUG else "INFO")
 logger = get_logger(__name__)
 
-# Create database tables
-Base.metadata.create_all(bind=engine)
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,

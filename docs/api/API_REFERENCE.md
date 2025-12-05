@@ -148,7 +148,7 @@ Logout (client should discard tokens).
 
 ### Get Current User
 
-Get information about the currently authenticated user.
+Get information about the currently authenticated user with permissions (for frontend UI).
 
 **Endpoint:** `GET /api/v1/auth/me`
 
@@ -162,7 +162,23 @@ Get information about the currently authenticated user.
   "username": "username",
   "full_name": "Full Name",
   "is_active": true,
-  "is_superuser": false,
+  "role": "user",
+  "roles": [
+    {
+      "id": 2,
+      "name": "user",
+      "description": "Default user role"
+    }
+  ],
+  "permissions": [
+    "auth:login",
+    "auth:logout",
+    "job:create",
+    "job:read",
+    "job:update",
+    "data:read",
+    "data:list"
+  ],
   "created_at": "2024-01-01T00:00:00Z"
 }
 ```
@@ -680,6 +696,178 @@ Get roles for a user.
       ...
     }
   ]
+}
+```
+
+## User Permission Management Endpoints
+
+### Get My Permissions
+
+Get current user's permissions (for frontend UI).
+
+**Endpoint:** `GET /api/v1/permissions/me/permissions`
+
+**Authentication:** Required
+
+**Response:** `200 OK`
+```json
+[
+  "auth:login",
+  "auth:logout",
+  "job:create",
+  "job:read",
+  "job:update",
+  "data:read",
+  "data:list"
+]
+```
+
+### Get User Permissions
+
+Get all permissions for a user including roles, grants, denials, and effective permissions.
+
+**Endpoint:** `GET /api/v1/permissions/users/{user_id}/permissions`
+
+**Authentication:** Required (Permission: `user:read`)
+
+**Path Parameters:**
+- `user_id` (int): User ID
+
+**Response:** `200 OK`
+```json
+{
+  "user_id": 1,
+  "roles": [
+    {
+      "id": 2,
+      "name": "user",
+      "description": "Default user role",
+      "permissions": [...]
+    }
+  ],
+  "granted_permissions": [
+    {
+      "id": 15,
+      "name": "job:run",
+      "description": "Run job",
+      "resource": "job",
+      "action": "run"
+    }
+  ],
+  "denied_permissions": [
+    {
+      "id": 37,
+      "name": "job:delete",
+      "description": "Delete job",
+      "resource": "job",
+      "action": "delete"
+    }
+  ],
+  "effective_permissions": [
+    "auth:login",
+    "job:create",
+    "job:read",
+    "job:run",
+    "data:read"
+  ]
+}
+```
+
+### Grant Permission to User
+
+Grant a specific permission to a user (beyond their roles).
+
+**Endpoint:** `POST /api/v1/permissions/users/{user_id}/permissions/{permission_id}/grant`
+
+**Authentication:** Required (Permission: `user:manage_roles`)
+
+**Path Parameters:**
+- `user_id` (int): User ID
+- `permission_id` (int): Permission ID to grant
+
+**Response:** `200 OK`
+```json
+{
+  "user_id": 1,
+  "permission_id": 15,
+  "permission_name": "job:run",
+  "message": "Permission granted successfully"
+}
+```
+
+### Deny Permission from User
+
+Deny a specific permission from a user (even if they have it via role).
+
+**Endpoint:** `POST /api/v1/permissions/users/{user_id}/permissions/{permission_id}/deny`
+
+**Authentication:** Required (Permission: `user:manage_roles`)
+
+**Path Parameters:**
+- `user_id` (int): User ID
+- `permission_id` (int): Permission ID to deny
+
+**Request Body (optional):**
+```json
+{
+  "reason": "Temporary restriction due to policy violation"
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "user_id": 1,
+  "permission_id": 37,
+  "permission_name": "job:delete",
+  "reason": "Temporary restriction due to policy violation",
+  "message": "Permission denied successfully"
+}
+```
+
+**Note:** Cannot deny permissions from superusers.
+
+### Revoke Permission Grant
+
+Remove a permission grant from a user.
+
+**Endpoint:** `DELETE /api/v1/permissions/users/{user_id}/permissions/{permission_id}/grant`
+
+**Authentication:** Required (Permission: `user:manage_roles`)
+
+**Path Parameters:**
+- `user_id` (int): User ID
+- `permission_id` (int): Permission ID to revoke grant for
+
+**Response:** `200 OK`
+```json
+{
+  "user_id": 1,
+  "permission_id": 15,
+  "permission_name": "job:run",
+  "message": "Permission grant revoked successfully"
+}
+```
+
+### Revoke Permission Denial
+
+Remove a permission denial from a user (restore permission if they have it via role).
+
+**Endpoint:** `DELETE /api/v1/permissions/users/{user_id}/permissions/{permission_id}/deny`
+
+**Authentication:** Required (Permission: `user:manage_roles`)
+
+**Path Parameters:**
+- `user_id` (int): User ID
+- `permission_id` (int): Permission ID to revoke denial for
+
+**Response:** `200 OK`
+```json
+{
+  "user_id": 1,
+  "permission_id": 37,
+  "permission_name": "job:delete",
+  "message": "Permission denial revoked successfully"
 }
 ```
 

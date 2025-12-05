@@ -8,7 +8,7 @@ from sqlalchemy.sql import func
 import enum
 
 from app.core.database import Base
-from app.models.permission import user_role
+from app.models.permission import user_role, user_permission_grant, user_permission_denial
 
 
 class UserRole(str, enum.Enum):
@@ -36,4 +36,16 @@ class User(Base):
     # Relationships
     scraping_jobs = relationship("ScrapingJob", back_populates="user", cascade="all, delete-orphan")
     roles = relationship("Role", secondary=user_role, back_populates="users", lazy="joined")
+    granted_permissions = relationship(
+        "Permission", 
+        secondary=user_permission_grant, 
+        back_populates="granted_to_users",
+        lazy="joined"
+    )
+    denied_permissions = relationship(
+        "Permission", 
+        secondary=user_permission_denial, 
+        back_populates="denied_to_users",
+        lazy="joined"
+    )
 
