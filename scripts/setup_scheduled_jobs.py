@@ -37,23 +37,13 @@ def get_or_create_admin_user(db: Session) -> User:
         logger.info(f"Using existing user: {admin.username}")
         return admin
     
-    # Create a default admin user if none exists
-    logger.warning("No admin user found. Creating default admin user...")
-    from app.core.security import get_password_hash
-    
-    admin = User(
-        username="admin",
-        email="admin@example.com",
-        hashed_password=get_password_hash("admin123"),  # Change this password!
-        full_name="Administrator",
-        is_active=True,
-        is_superuser=True,
-    )
-    db.add(admin)
-    db.commit()
-    db.refresh(admin)
-    logger.info(f"Created default admin user: {admin.username} (password: admin123 - PLEASE CHANGE!)")
-    return admin
+    # Don't create admin user automatically - require explicit creation via seeder
+    logger.error("No admin user found!")
+    logger.error("Please create a super admin user using:")
+    logger.error("  python scripts/seed_super_admin.py")
+    logger.error("or")
+    logger.error("  python scripts/setup_db.py")
+    raise ValueError("No admin user found. Please create one using the seeder scripts.")
 
 
 def create_scheduled_job(

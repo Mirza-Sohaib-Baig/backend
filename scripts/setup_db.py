@@ -112,23 +112,15 @@ def init_permissions_and_roles():
 
 
 def create_super_admin():
-    """Create super admin user interactively"""
+    """Create super admin user interactively using seeder"""
     logger.info("Creating super admin user...")
     try:
         from app.core.database import SessionLocal
-        from app.core.security import get_password_hash
-        from app.models.user import User
-        from app.services.permission_service import RoleService
+        from app.seeders.super_admin_seeder import SuperAdminSeeder
         import getpass
         
         db = SessionLocal()
         try:
-            # Check if super admin already exists
-            existing = db.query(User).filter(User.is_superuser.is_(True)).first()
-            if existing:
-                logger.info(f"✓ Super admin already exists: {existing.username}")
-                return True
-            
             # Get admin details
             username = input("Enter super admin username [admin]: ").strip() or "admin"
             email = input("Enter super admin email [admin@example.com]: ").strip() or "admin@example.com"
@@ -139,31 +131,9 @@ def create_super_admin():
                 logger.error("Passwords do not match!")
                 return False
             
-            if len(password) < 8:
-                logger.error("Password must be at least 8 characters long!")
-                return False
-            
-            # Create user
-            hashed_password = get_password_hash(password)
-            user = User(
-                username=username,
-                email=email,
-                hashed_password=hashed_password,
-                full_name="Super Administrator",
-                is_active=True,
-                is_superuser=True,
-            )
-            db.add(user)
-            db.flush()
-            
-            # Assign admin role
-            admin_role = RoleService.get_role_by_name(db, "admin")
-            if admin_role:
-                user.roles.append(admin_role)
-            
-            db.commit()
-            logger.info(f"✓ Super admin created: {username}")
-            return True
+            # Use seeder to create super admin
+            seeder = SuperAdminSeeder(db=db, username=username, email=email, password=password)
+            return seeder.seed()
             
         finally:
             db.close()
@@ -238,53 +208,35 @@ def main():
             success = False
         logger.info("")
     
-    # Step 4: Create super admin
-    if success and not args.skip_admin:
-        # Use provided credentials or create interactively
-        if args.admin_password:
-            # Non-interactive mode with provided password
+        # Step 4: Create super admin
+        if success and not args.skip_admin:
+            # Use provided credentials or create interactively
             try:
                 from app.core.database import SessionLocal
-                from app.core.security import get_password_hash
-                from app.models.user import User
-                from app.services.permission_service import RoleService
+                from app.seeders.super_admin_seeder import SuperAdminSeeder
                 
                 db = SessionLocal()
                 try:
-                    existing = db.query(User).filter(
-                        (User.username == args.admin_username) | (User.email == args.admin_email)
-                    ).first()
-                    
-                    if existing:
-                        logger.info(f"User already exists: {existing.username}")
-                    else:
-                        user = User(
+                    if args.admin_password:
+                        # Non-interactive mode with provided password
+                        seeder = SuperAdminSeeder(
+                            db=db,
                             username=args.admin_username,
                             email=args.admin_email,
-                            hashed_password=get_password_hash(args.admin_password),
-                            full_name="Super Administrator",
-                            is_active=True,
-                            is_superuser=True,
+                            password=args.admin_password
                         )
-                        db.add(user)
-                        db.flush()
-                        
-                        admin_role = RoleService.get_role_by_name(db, "admin")
-                        if admin_role:
-                            user.roles.append(admin_role)
-                        
-                        db.commit()
-                        logger.info(f"✓ Super admin created: {args.admin_username}")
+                        if not seeder.seed():
+                            success = False
+                    else:
+                        # Interactive mode
+                        if not create_super_admin():
+                            success = False
                 finally:
                     db.close()
             except Exception as e:
                 logger.error(f"Error creating super admin: {e}", exc_info=True)
                 success = False
-        else:
-            # Interactive mode
-            if not create_super_admin():
-                success = False
-        logger.info("")
+            logger.info("")
     
     if success:
         logger.info("=" * 80)
