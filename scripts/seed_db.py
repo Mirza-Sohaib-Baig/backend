@@ -26,10 +26,40 @@ def main():
         action="store_true",
         help="Force run seeders even if data already exists",
     )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Simulate the run without making changes",
+    )
+    parser.add_argument(
+        "--include",
+        nargs="+",
+        help="Only run these seeders (e.g., --include PermissionSeeder RoleSeeder)",
+    )
+    parser.add_argument(
+        "--exclude",
+        nargs="+",
+        help="Exclude these seeders (e.g., --exclude ScheduledJobsSeeder)",
+    )
+    parser.add_argument(
+        "--run-immediately",
+        action="store_true",
+        help="For ScheduledJobsSeeder: set jobs to run immediately",
+    )
 
     args = parser.parse_args()
 
-    success = run_all_seeders(force=args.force)
+    kwargs = {}
+    if args.run_immediately:
+        kwargs["run_immediately"] = True
+
+    success = run_all_seeders(
+        force=args.force,
+        dry_run=args.dry_run,
+        include=args.include,
+        exclude=args.exclude,
+        **kwargs,
+    )
     sys.exit(0 if success else 1)
 
 

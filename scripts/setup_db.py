@@ -26,14 +26,16 @@ def create_database_if_not_exists():
     """Create the database if it doesn't exist"""
     try:
         # Parse DATABASE_URL to get connection details
-        db_url = settings.DATABASE_URL
+        db_url = str(settings.DATABASE_URL)
         parsed = urlparse(db_url)
 
         # Extract database name
         db_name = parsed.path.lstrip("/")
 
         # Create connection URL without database name (connect to postgres database)
-        admin_url = db_url.rsplit("/", 1)[0] + "/postgres"
+        # Split the URL to remove the database name and connect to 'postgres' database
+        url_parts = str(db_url).rsplit("/", 1)
+        admin_url = url_parts[0] + "/postgres"
 
         logger.info(f"Checking if database '{db_name}' exists...")
 
@@ -106,7 +108,12 @@ def init_permissions_and_roles():
 
         db = SessionLocal()
         try:
-            return run_all_seeders(db=db, force=False)
+            # Run only PermissionSeeder and RoleSeeder
+            return run_all_seeders(
+                db=db,
+                force=False,
+                include=["PermissionSeeder", "RoleSeeder"],
+            )
         finally:
             db.close()
 
@@ -122,24 +129,32 @@ def create_super_admin():
         import getpass
 
         from app.core.database import SessionLocal
-        from app.seeders.super_admin_seeder import SuperAdminSeeder
+        from app.seeders import run_all_seeders
 
+        # Get admin details
+        username = input("Enter super admin username [admin]: ").strip() or "admin"
+        email = input("Enter super admin email [admin@example.com]: ").strip() or "admin@example.com"
+        password = getpass.getpass("Enter super admin password: ")
+        password_confirm = getpass.getpass("Confirm password: ")
+
+        if password != password_confirm:
+            logger.error("Passwords do not match!")
+            return False
+
+        if len(password) < 8:
+            logger.error("Password must be at least 8 characters long!")
+            return False
+
+        # Use seeder runner to create super admin
         db = SessionLocal()
         try:
-            # Get admin details
-            username = input("Enter super admin username [admin]: ").strip() or "admin"
-            email = input("Enter super admin email [admin@example.com]: ").strip() or "admin@example.com"
-            password = getpass.getpass("Enter super admin password: ")
-            password_confirm = getpass.getpass("Confirm password: ")
-
-            if password != password_confirm:
-                logger.error("Passwords do not match!")
-                return False
-
-            # Use seeder to create super admin
-            seeder = SuperAdminSeeder(db=db, username=username, email=email, password=password)
-            return seeder.seed()
-
+            return run_all_seeders(
+                db=db,
+                include=["UserSeeder"],
+                admin_username=username,
+                admin_email=email,
+                admin_password=password,
+            )
         finally:
             db.close()
 
@@ -214,20 +229,23 @@ def main():
             # Use provided credentials or create interactively
             try:
                 from app.core.database import SessionLocal
-                from app.seeders.super_admin_seeder import SuperAdminSeeder
+                from app.seeders import run_all_seeders
 
                 db = SessionLocal()
                 try:
                     if args.admin_password:
                         # Non-interactive mode with provided password
-                        seeder = SuperAdminSeeder(
-                            db=db,
-                            username=args.admin_username,
-                            email=args.admin_email,
-                            password=args.admin_password,
+                        success = (
+                            run_all_seeders(
+                                db=db,
+                                force=False,
+                                include=["UserSeeder"],
+                                admin_username=args.admin_username,
+                                admin_email=args.admin_email,
+                                admin_password=args.admin_password,
+                            )
+                            and success
                         )
-                        if not seeder.seed():
-                            success = False
                     else:
                         # Interactive mode
                         if not create_super_admin():
