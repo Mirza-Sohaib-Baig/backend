@@ -19,24 +19,30 @@ All seeders inherit from `BaseSeeder`, which provides:
 
 ### Available Seeders
 
-1. **PermissionSeeder** (`app/seeders/permission_seeder.py`)
-   - Initializes all permissions from the Permission enum
-   - No dependencies
+1. **DatabaseSeeder** (`app/seeders/database_seeder.py`)
+   - Creates database if it doesn't exist
+   - Runs Alembic migrations to set up database structure
+   - No dependencies (should run first)
 
-2. **RoleSeeder** (`app/seeders/role_seeder.py`)
-   - Initializes default roles with their permissions
+2. **PermissionSeeder** (`app/seeders/permission_seeder.py`)
+   - Initializes all permissions from the Permission enum
+   - Depends on: `DatabaseSeeder` (database must exist)
+
+3. **RoleSeeder** (`app/seeders/role_seeder.py`)
+   - Initializes default roles with their permissions (admin, user, viewer)
    - Depends on: `PermissionSeeder`
 
-3. **UserSeeder** (`app/seeders/user_seeder.py`)
+4. **RolesAndUsersSeeder** (`app/seeders/roles_and_users_seeder.py`)
    - Creates "super_admin" role with all permissions
+   - Creates "reader" role with read-only permissions
    - Creates admin user (admin@example.com) with super_admin role
-   - Creates normal user with read-only permissions (viewer role)
-   - Depends on: `RoleSeeder`
-   - Options: admin_username, admin_email, admin_password, normal_user_username, normal_user_email, normal_user_password
+   - Creates reader user (reader@example.com) with reader role
+   - Depends on: `PermissionSeeder`
+   - Options: admin_username, admin_email, admin_password, reader_username, reader_email, reader_password
 
-4. **ScheduledJobsSeeder** (`app/seeders/scheduled_jobs_seeder.py`)
+5. **ScheduledJobsSeeder** (`app/seeders/scheduled_jobs_seeder.py`)
    - Creates default scheduled scraping jobs for all scrapers
-   - Depends on: `UserSeeder`
+   - Depends on: `RolesAndUsersSeeder`
    - Options: `run_immediately` flag
 
 ### Seeder Runner (`app/seeders/runner.py`)
@@ -83,9 +89,14 @@ python scripts/seed_db.py --force
 python scripts/seed_db.py --include ScheduledJobsSeeder --run-immediately
 ```
 
-#### Create users (admin and normal user)
+#### Create database and structure
 ```bash
-python scripts/seed_db.py --include UserSeeder --admin-password "secure_password"
+python scripts/seed_db.py --include DatabaseSeeder
+```
+
+#### Create roles and users (super admin and reader)
+```bash
+python scripts/seed_db.py --include RolesAndUsersSeeder --admin-password "secure_password"
 ```
 
 ### Programmatic Usage
@@ -222,7 +233,7 @@ __all__ = [
 Old scripts that directly manipulated the database have been converted to use seeders:
 
 - ✅ `setup_scheduled_jobs.py` → Removed (use `seed_db.py --include ScheduledJobsSeeder`)
-- ✅ `seed_super_admin.py` → Removed (use `seed_db.py --include UserSeeder`)
+- ✅ `seed_super_admin.py` → Removed (use `seed_db.py --include RolesAndUsersSeeder`)
 - ✅ `setup_db.py` → Uses seeders for all seeding steps
 
 This provides:
@@ -258,13 +269,31 @@ python scripts/seed_db.py --include ScheduledJobsSeeder --dry-run
 python scripts/seed_db.py --force
 ```
 
-### Example 5: Create Users
+### Example 5: Full Setup (Database + Roles + Users)
 ```bash
-# Create admin and normal user with password
-python scripts/seed_db.py --include UserSeeder --admin-username admin --admin-email admin@example.com --admin-password "secure_password"
+# Step 1: Create database and structure
+python scripts/seed_db.py --include DatabaseSeeder
 
-# Or use setup_db.py for interactive mode
-python scripts/setup_db.py
+# Step 2: Create permissions and default roles
+python scripts/seed_db.py --include PermissionSeeder RoleSeeder
+
+# Step 3: Create super admin and reader roles/users
+python scripts/seed_db.py --include RolesAndUsersSeeder --admin-password "secure_password"
+
+# Or run all at once
+python scripts/seed_db.py --include DatabaseSeeder PermissionSeeder RoleSeeder RolesAndUsersSeeder --admin-password "secure_password"
+```
+
+### Example 6: Create Roles and Users Only
+```bash
+# Create super admin and reader with custom details
+python scripts/seed_db.py --include RolesAndUsersSeeder \
+  --admin-username admin \
+  --admin-email admin@example.com \
+  --admin-password "secure_password" \
+  --reader-username reader \
+  --reader-email reader@example.com \
+  --reader-password "reader_password"
 ```
 
 ## Troubleshooting
@@ -280,6 +309,20 @@ python scripts/setup_db.py
 ### Statistics don't match expectations
 - Verify `self._stats` is updated correctly
 - Check that dry-run mode updates stats appropriately
+
+## Using Seeders with Existing Data
+
+For detailed information on how to safely use seeders with existing database data, see:
+- **[Using Seeders with Existing Data](USING_SEEDERS_WITH_EXISTING_DATA.md)** - Complete guide on safe seeder usage
+
+### Quick Summary
+
+Seeders are **safe to run** on databases with existing data:
+- ✅ They create missing items
+- ✅ They update existing items (roles, permissions)
+- ✅ They **never delete** data
+- ✅ They **never overwrite** user passwords
+- ✅ Use `--dry-run` to preview changes
 
 ## Future Enhancements
 

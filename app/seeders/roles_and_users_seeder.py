@@ -1,9 +1,10 @@
 """
-Seeder for creating default users and roles
+Seeder for basic roles and users
 Creates:
-- A "super_admin" role with all permissions
-- An admin user (admin@example.com) with super_admin role
-- A normal user with read-only permissions (viewer role)
+- super_admin role with all permissions
+- reader role with read-only permissions
+- admin user (admin@example.com) with super_admin role
+- reader user (reader@example.com) with reader role
 """
 
 from typing import Optional
@@ -11,7 +12,6 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.core.logging_config import get_logger
-from app.core.permissions import Permission
 from app.core.security import get_password_hash
 from app.models.permission import Role
 from app.models.user import User
@@ -21,8 +21,8 @@ from app.services.permission_service import PermissionService, RoleService
 logger = get_logger(__name__)
 
 
-class UserSeeder(BaseSeeder):
-    """Seeder for creating default users and roles"""
+class RolesAndUsersSeeder(BaseSeeder):
+    """Seeder for creating basic roles and users"""
 
     def __init__(
         self,
@@ -30,68 +30,59 @@ class UserSeeder(BaseSeeder):
         admin_username: str = "admin",
         admin_email: str = "admin@example.com",
         admin_password: Optional[str] = None,
-        normal_user_username: str = "user",
-        normal_user_email: str = "user@example.com",
-        normal_user_password: Optional[str] = None,
+        reader_username: str = "reader",
+        reader_email: str = "reader@example.com",
+        reader_password: Optional[str] = None,
     ):
         super().__init__(db)
         self.admin_username = admin_username
         self.admin_email = admin_email
         self.admin_password = admin_password
-        self.normal_user_username = normal_user_username
-        self.normal_user_email = normal_user_email
-        self.normal_user_password = normal_user_password
+        self.reader_username = reader_username
+        self.reader_email = reader_email
+        self.reader_password = reader_password
 
     def get_name(self) -> str:
-        return "User Seeder"
+        return "Roles and Users Seeder"
 
     def get_dependencies(self) -> list:
-        """Depends on RoleSeeder to ensure default roles exist"""
-        return ["RoleSeeder"]
+        """Depends on PermissionSeeder to ensure permissions exist"""
+        return ["PermissionSeeder"]
 
     def validate(self) -> bool:
-        """Ensure permissions and roles exist"""
-        # Check if permissions exist
+        """Ensure permissions exist"""
         permissions = PermissionService.list_permissions(self.db, limit=1)
         if len(permissions) == 0:
             logger.warning("  ⚠ No permissions found. PermissionSeeder should run first.")
             return False
-
-        # Check if admin role exists (from RoleSeeder)
-        admin_role = RoleService.get_role_by_name(self.db, "admin")
-        if not admin_role:
-            logger.warning("  ⚠ Admin role not found. RoleSeeder should run first.")
-            return False
-
         return True
 
     def should_run(self, force: bool = False) -> bool:
-        """Check if users already exist"""
+        """Check if roles and users already exist"""
         if force:
             return True
 
-        # Check if super admin user exists
-        existing_admin = (
+        # Check if super_admin role exists
+        super_admin_role = RoleService.get_role_by_name(self.db, "super_admin")
+        # Check if reader role exists
+        reader_role = RoleService.get_role_by_name(self.db, "reader")
+        # Check if admin user exists
+        admin_user = (
             self.db.query(User)
             .filter((User.email == self.admin_email) | (User.username == self.admin_username))
             .first()
         )
-
-        # Check if normal user exists
-        existing_user = (
+        # Check if reader user exists
+        reader_user = (
             self.db.query(User)
-            .filter((User.email == self.normal_user_email) | (User.username == self.normal_user_username))
+            .filter((User.email == self.reader_email) | (User.username == self.reader_username))
             .first()
         )
 
-        # Check if super_admin role exists
-        super_admin_role = RoleService.get_role_by_name(self.db, "super_admin")
-
-        return existing_admin is None or existing_user is None or super_admin_role is None
+        return super_admin_role is None or reader_role is None or admin_user is None or reader_user is None
 
     def _create_super_admin_role(self) -> Optional[Role]:
         """Create or get the super_admin role with all permissions"""
-        # Check if role already exists
         role = RoleService.get_role_by_name(self.db, "super_admin")
         if role:
             if self._dry_run:
@@ -130,9 +121,59 @@ class UserSeeder(BaseSeeder):
         logger.info(f"  → Created super_admin role with {len(all_permissions)} permissions")
         return role
 
+    def _create_reader_role(self) -> Optional[Role]:
+        """Create or get the reader role with read-only permissions"""
+        role = RoleService.get_role_by_name(self.db, "reader")
+        if role:
+            if self._dry_run:
+                logger.info("  → Reader role already exists")
+                return role
+            logger.info("  → Reader role already exists")
+            return role
+
+        if self._dry_run:
+            self._stats["created"] += 1
+            logger.info("  → Would create reader role with read-only permissions")
+            return None
+
+        # Define read-only permissions
+        from app.core.permissions import Permission
+
+        read_permissions = [
+            Permission.AUTH_LOGIN,
+            Permission.AUTH_LOGOUT,
+            Permission.AUTH_REFRESH_TOKEN,
+            Permission.AUTH_VIEW_PROFILE,
+            Permission.JOB_READ,
+            Permission.JOB_LIST,
+            Permission.JOB_VIEW_LOGS,
+            Permission.DATA_READ,
+            Permission.DATA_LIST,
+        ]
+
+        # Get permission objects
+        all_permissions = PermissionService.list_permissions(self.db, limit=1000)
+        permission_map = {p.name: p for p in all_permissions}
+        reader_permissions = [permission_map[perm.value] for perm in read_permissions if perm.value in permission_map]
+
+        # Create reader role
+        from app.schemas.permission import RoleCreate
+
+        role_data = RoleCreate(
+            name="reader",
+            description="Reader role with read-only access to articles and files",
+            is_system=True,
+            is_active=True,
+            permission_ids=[p.id for p in reader_permissions],
+        )
+
+        role = RoleService.create_role(self.db, role_data)
+        self._stats["created"] += 1
+        logger.info(f"  → Created reader role with {len(reader_permissions)} read-only permissions")
+        return role
+
     def _create_admin_user(self, super_admin_role: Role) -> bool:
         """Create the admin user"""
-        # Check if user already exists
         existing = (
             self.db.query(User)
             .filter((User.email == self.admin_email) | (User.username == self.admin_username))
@@ -176,7 +217,7 @@ class UserSeeder(BaseSeeder):
             hashed_password=hashed_password,
             full_name="System Administrator",
             is_active=True,
-            is_superuser=True,  # Keep is_superuser flag for backward compatibility
+            is_superuser=True,
         )
         self.db.add(user)
         self.db.flush()
@@ -189,71 +230,63 @@ class UserSeeder(BaseSeeder):
         logger.info(f"  → Created admin user: {self.admin_username} ({self.admin_email})")
         return True
 
-    def _create_normal_user(self) -> bool:
-        """Create a normal user with read-only permissions"""
-        # Check if user already exists
+    def _create_reader_user(self, reader_role: Role) -> bool:
+        """Create the reader user"""
         existing = (
             self.db.query(User)
-            .filter((User.email == self.normal_user_email) | (User.username == self.normal_user_username))
+            .filter((User.email == self.reader_email) | (User.username == self.reader_username))
             .first()
         )
 
         if existing:
             if self._dry_run:
-                logger.info(f"  → Normal user already exists: {existing.username}")
+                logger.info(f"  → Reader user already exists: {existing.username}")
                 return True
 
-            # Ensure viewer role is assigned
-            viewer_role = RoleService.get_role_by_name(self.db, "viewer")
-            if viewer_role and viewer_role not in existing.roles:
-                existing.roles.append(viewer_role)
+            # Ensure reader role is assigned
+            if reader_role not in existing.roles:
+                existing.roles.append(reader_role)
                 self.db.commit()
-                logger.info(f"  → Assigned viewer role to existing normal user")
+                logger.info(f"  → Assigned reader role to existing reader user")
             else:
-                logger.info(f"  → Normal user already exists: {existing.username}")
+                logger.info(f"  → Reader user already exists with reader role: {existing.username}")
             return True
 
         # If no password provided, use default
-        password = self.normal_user_password or "user123456"
+        password = self.reader_password or "reader123456"
         if len(password) < 8:
-            logger.warning(f"  → Normal user password too short, using default")
-            password = "user123456"
+            logger.warning(f"  → Reader password too short, using default")
+            password = "reader123456"
 
         if self._dry_run:
             self._stats["created"] += 1
-            logger.info(f"  → Would create normal user: {self.normal_user_username} ({self.normal_user_email})")
+            logger.info(f"  → Would create reader user: {self.reader_username} ({self.reader_email})")
             return True
 
-        # Get viewer role (should exist from RoleSeeder)
-        viewer_role = RoleService.get_role_by_name(self.db, "viewer")
-        if not viewer_role:
-            logger.error("  → Viewer role not found. RoleSeeder should create it.")
-            return False
-
-        # Create normal user
+        # Create reader user
         hashed_password = get_password_hash(password)
         user = User(
-            username=self.normal_user_username,
-            email=self.normal_user_email,
+            username=self.reader_username,
+            email=self.reader_email,
             hashed_password=hashed_password,
-            full_name="Normal User",
+            full_name="Reader User",
             is_active=True,
             is_superuser=False,
         )
         self.db.add(user)
         self.db.flush()
 
-        # Assign viewer role (read-only permissions)
-        user.roles.append(viewer_role)
+        # Assign reader role
+        user.roles.append(reader_role)
 
         self.db.commit()
         self._stats["created"] += 1
-        logger.info(f"  → Created normal user: {self.normal_user_username} ({self.normal_user_email})")
-        logger.info(f"    Password: {password if self.normal_user_password else 'user123456 (default)'}")
+        logger.info(f"  → Created reader user: {self.reader_username} ({self.reader_email})")
+        logger.info(f"    Password: {password if self.reader_password else 'reader123456 (default)'}")
         return True
 
     def seed(self) -> bool:
-        """Create users and roles"""
+        """Create roles and users"""
         try:
             # Step 1: Create super_admin role
             super_admin_role = self._create_super_admin_role()
@@ -262,22 +295,28 @@ class UserSeeder(BaseSeeder):
                 self._stats["errors"] += 1
                 return False
 
-            # Step 2: Create admin user
+            # Step 2: Create reader role
+            reader_role = self._create_reader_role()
+            if not reader_role and not self._dry_run:
+                logger.error("  → Failed to create reader role")
+                self._stats["errors"] += 1
+                return False
+
+            # Step 3: Create admin user
             if not self._create_admin_user(super_admin_role):
                 if not self._dry_run:
                     # Admin user creation is optional if no password provided
                     logger.warning("  → Skipping admin user creation (no password provided)")
-                # Don't fail the seeder if admin password not provided
 
-            # Step 3: Create normal user
-            if not self._create_normal_user():
+            # Step 4: Create reader user
+            if not self._create_reader_user(reader_role):
                 self._stats["errors"] += 1
                 return False
 
             return True
 
         except Exception as e:
-            logger.error(f"Error seeding users: {e}", exc_info=True)
+            logger.error(f"Error seeding roles and users: {e}", exc_info=True)
             self.db.rollback()
             self._stats["errors"] += 1
             return False

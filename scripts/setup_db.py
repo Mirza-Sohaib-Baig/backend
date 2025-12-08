@@ -150,7 +150,7 @@ def create_super_admin():
         try:
             return run_all_seeders(
                 db=db,
-                include=["UserSeeder"],
+                include=["RolesAndUsersSeeder"],
                 admin_username=username,
                 admin_email=email,
                 admin_password=password,
@@ -239,7 +239,7 @@ def main():
                             run_all_seeders(
                                 db=db,
                                 force=False,
-                                include=["UserSeeder"],
+                                include=["RolesAndUsersSeeder"],
                                 admin_username=args.admin_username,
                                 admin_email=args.admin_email,
                                 admin_password=args.admin_password,

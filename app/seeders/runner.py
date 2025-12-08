@@ -9,19 +9,21 @@ from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
 from app.core.logging_config import get_logger, setup_logging
 from app.seeders.base_seeder import BaseSeeder
+from app.seeders.database_seeder import DatabaseSeeder
 from app.seeders.permission_seeder import PermissionSeeder
 from app.seeders.role_seeder import RoleSeeder
+from app.seeders.roles_and_users_seeder import RolesAndUsersSeeder
 from app.seeders.scheduled_jobs_seeder import ScheduledJobsSeeder
-from app.seeders.user_seeder import UserSeeder
 
 setup_logging()
 logger = get_logger(__name__)
 
 # Registry of all available seeders
 SEEDER_REGISTRY: Dict[str, Type[BaseSeeder]] = {
+    "DatabaseSeeder": DatabaseSeeder,
     "PermissionSeeder": PermissionSeeder,
     "RoleSeeder": RoleSeeder,
-    "UserSeeder": UserSeeder,
+    "RolesAndUsersSeeder": RolesAndUsersSeeder,
     "ScheduledJobsSeeder": ScheduledJobsSeeder,
 }
 
@@ -92,15 +94,15 @@ def get_all_seeders(
 
         # Create seeder instance with kwargs
         try:
-            if seeder_name == "UserSeeder":
+            if seeder_name == "RolesAndUsersSeeder":
                 seeder = seeder_class(
                     db=db,
                     admin_username=kwargs.get("admin_username", "admin"),
                     admin_email=kwargs.get("admin_email", "admin@example.com"),
                     admin_password=kwargs.get("admin_password"),
-                    normal_user_username=kwargs.get("normal_user_username", "user"),
-                    normal_user_email=kwargs.get("normal_user_email", "user@example.com"),
-                    normal_user_password=kwargs.get("normal_user_password"),
+                    reader_username=kwargs.get("reader_username", "reader"),
+                    reader_email=kwargs.get("reader_email", "reader@example.com"),
+                    reader_password=kwargs.get("reader_password"),
                 )
             elif seeder_name == "ScheduledJobsSeeder":
                 seeder = seeder_class(

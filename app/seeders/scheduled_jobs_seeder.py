@@ -33,8 +33,8 @@ class ScheduledJobsSeeder(BaseSeeder):
         return "Scheduled Jobs Seeder"
 
     def get_dependencies(self) -> list:
-        """Depends on UserSeeder to ensure admin user exists"""
-        return ["UserSeeder"]
+        """Depends on RolesAndUsersSeeder to ensure admin user exists"""
+        return ["RolesAndUsersSeeder"]
 
     def validate(self) -> bool:
         """Ensure admin user exists"""
