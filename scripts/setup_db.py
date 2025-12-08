@@ -27,39 +27,43 @@ def create_database_if_not_exists():
         # Parse DATABASE_URL to get connection details
         db_url = settings.DATABASE_URL
         parsed = urlparse(db_url)
-        
+
         # Extract database name
-        db_name = parsed.path.lstrip('/')
-        
+        db_name = parsed.path.lstrip("/")
+
         # Create connection URL without database name (connect to postgres database)
-        admin_url = db_url.rsplit('/', 1)[0] + '/postgres'
-        
+        admin_url = db_url.rsplit("/", 1)[0] + "/postgres"
+
         logger.info(f"Checking if database '{db_name}' exists...")
-        
+
         # Connect to postgres database to check/create target database
         admin_engine = create_engine(admin_url)
         with admin_engine.connect() as conn:
             # Check if database exists
             result = conn.execute(
                 text("SELECT 1 FROM pg_database WHERE datname = :db_name"),
-                {"db_name": db_name}
+                {"db_name": db_name},
             )
             exists = result.fetchone() is not None
-            
+
             if not exists:
                 logger.info(f"Database '{db_name}' does not exist. Creating...")
                 # Terminate existing connections to the database
-                conn.execute(text(f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{db_name}' AND pid <> pg_backend_pid()"))
+                conn.execute(
+                    text(
+                        f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{db_name}' AND pid <> pg_backend_pid()"
+                    )
+                )
                 # Create database
                 conn.execute(text("COMMIT"))  # End transaction
                 conn.execute(text(f'CREATE DATABASE "{db_name}"'))
                 logger.info(f"✓ Database '{db_name}' created successfully")
             else:
                 logger.info(f"✓ Database '{db_name}' already exists")
-        
+
         admin_engine.dispose()
         return True
-        
+
     except Exception as e:
         logger.error(f"Error creating database: {e}", exc_info=True)
         return False
@@ -75,9 +79,9 @@ def run_alembic_migrations():
             cwd=backend_dir,
             capture_output=True,
             text=True,
-            check=False
+            check=False,
         )
-        
+
         if result.returncode == 0:
             logger.info("✓ Alembic migrations completed successfully")
             if result.stdout:
@@ -86,7 +90,7 @@ def run_alembic_migrations():
         else:
             logger.error(f"Alembic migration failed: {result.stderr}")
             return False
-            
+
     except Exception as e:
         logger.error(f"Error running Alembic migrations: {e}", exc_info=True)
         return False
@@ -98,13 +102,13 @@ def init_permissions_and_roles():
     try:
         from app.core.database import SessionLocal
         from app.seeders import run_all_seeders
-        
+
         db = SessionLocal()
         try:
             return run_all_seeders(db=db, force=False)
         finally:
             db.close()
-            
+
     except Exception as e:
         logger.error(f"Error initializing permissions/roles: {e}", exc_info=True)
         return False
@@ -117,26 +121,31 @@ def create_super_admin():
         from app.core.database import SessionLocal
         from app.seeders.super_admin_seeder import SuperAdminSeeder
         import getpass
-        
+
         db = SessionLocal()
         try:
             # Get admin details
             username = input("Enter super admin username [admin]: ").strip() or "admin"
-            email = input("Enter super admin email [admin@example.com]: ").strip() or "admin@example.com"
+            email = (
+                input("Enter super admin email [admin@example.com]: ").strip()
+                or "admin@example.com"
+            )
             password = getpass.getpass("Enter super admin password: ")
             password_confirm = getpass.getpass("Confirm password: ")
-            
+
             if password != password_confirm:
                 logger.error("Passwords do not match!")
                 return False
-            
+
             # Use seeder to create super admin
-            seeder = SuperAdminSeeder(db=db, username=username, email=email, password=password)
+            seeder = SuperAdminSeeder(
+                db=db, username=username, email=email, password=password
+            )
             return seeder.seed()
-            
+
         finally:
             db.close()
-            
+
     except Exception as e:
         logger.error(f"Error creating super admin: {e}", exc_info=True)
         return False
@@ -145,75 +154,73 @@ def create_super_admin():
 def main():
     """Main setup function"""
     import argparse
-    
+
     parser = argparse.ArgumentParser(description="Setup database and run migrations")
     parser.add_argument(
         "--skip-db-create",
         action="store_true",
-        help="Skip database creation (assume database already exists)"
+        help="Skip database creation (assume database already exists)",
     )
     parser.add_argument(
         "--skip-permissions",
         action="store_true",
-        help="Skip permissions and roles initialization"
+        help="Skip permissions and roles initialization",
     )
     parser.add_argument(
-        "--skip-admin",
-        action="store_true",
-        help="Skip super admin creation"
+        "--skip-admin", action="store_true", help="Skip super admin creation"
     )
     parser.add_argument(
         "--admin-username",
         default="admin",
-        help="Super admin username (if not skipping admin creation)"
+        help="Super admin username (if not skipping admin creation)",
     )
     parser.add_argument(
         "--admin-email",
         default="admin@example.com",
-        help="Super admin email (if not skipping admin creation)"
+        help="Super admin email (if not skipping admin creation)",
     )
     parser.add_argument(
         "--admin-password",
-        help="Super admin password (if not skipping admin creation, will prompt if not provided)"
+        help="Super admin password (if not skipping admin creation, will prompt if not provided)",
     )
-    
+
     args = parser.parse_args()
-    
+
     logger.info("=" * 80)
     logger.info("DATABASE SETUP")
     logger.info("=" * 80)
     logger.info("")
-    
+
     success = True
-    
+
     # Step 1: Create database if needed
     if not args.skip_db_create:
         if not create_database_if_not_exists():
             logger.error("Failed to create database")
             success = False
         logger.info("")
-    
+
     # Step 2: Run Alembic migrations
     if success:
         if not run_alembic_migrations():
             logger.error("Failed to run migrations")
             success = False
         logger.info("")
-    
+
     # Step 3: Initialize permissions and roles
     if success and not args.skip_permissions:
         if not init_permissions_and_roles():
             logger.error("Failed to initialize permissions/roles")
             success = False
         logger.info("")
-    
+
         # Step 4: Create super admin
         if success and not args.skip_admin:
             # Use provided credentials or create interactively
             try:
                 from app.core.database import SessionLocal
                 from app.seeders.super_admin_seeder import SuperAdminSeeder
-                
+
                 db = SessionLocal()
                 try:
                     if args.admin_password:
@@ -222,7 +229,7 @@ def main():
                             db=db,
                             username=args.admin_username,
                             email=args.admin_email,
-                            password=args.admin_password
+                            password=args.admin_password,
                         )
                         if not seeder.seed():
                             success = False
@@ -236,7 +243,7 @@ def main():
                 logger.error(f"Error creating super admin: {e}", exc_info=True)
                 success = False
             logger.info("")
-    
+
     if success:
         logger.info("=" * 80)
         logger.info("DATABASE SETUP COMPLETE!")
@@ -254,8 +261,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
-
-
-
