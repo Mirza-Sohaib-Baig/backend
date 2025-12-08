@@ -7,8 +7,6 @@ from typing import Optional
 
 from pydantic import BaseModel, EmailStr, Field
 
-from app.models.user import UserRole
-
 
 class UserCreate(BaseModel):
     """User creation schema"""
@@ -34,7 +32,6 @@ class UserResponse(BaseModel):
     username: str
     full_name: Optional[str]
     is_active: bool
-    role: UserRole
     created_at: datetime
 
     class Config:
@@ -63,7 +60,6 @@ class UserWithPermissionsResponse(BaseModel):
     username: str
     full_name: Optional[str]
     is_active: bool
-    role: UserRole
     roles: list = []  # List of role objects
     permissions: list = []  # List of permission strings for frontend
     created_at: datetime

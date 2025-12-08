@@ -49,18 +49,6 @@ def get_user_permissions(user: User, db: Session) -> Set[str]:
         denied_permission_names = {permission.name for permission in user.denied_permissions}
         permissions = permissions - denied_permission_names
 
-    # Legacy: If user has no roles but has the old role field, check it
-    if not user.roles and user.role:
-        # This is a fallback for backward compatibility
-        # In production, you should migrate users to the new role system
-        if user.role == "admin":
-            # Still apply denials even for legacy admin
-            if hasattr(user, "denied_permissions") and user.denied_permissions:
-                denied_permission_names = {permission.name for permission in user.denied_permissions}
-                all_perms = {perm.value for perm in PermissionEnum}
-                return all_perms - denied_permission_names
-            return {perm.value for perm in PermissionEnum}
-
     return permissions
 
 

@@ -68,7 +68,6 @@ def get_current_user_info(
         "username": current_user.username,
         "full_name": current_user.full_name,
         "is_active": current_user.is_active,
-        "role": current_user.role,
         "roles": roles,
         "permissions": list(permissions),  # List of permission strings for frontend
         "created_at": current_user.created_at,

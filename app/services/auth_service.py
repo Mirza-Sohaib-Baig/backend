@@ -12,7 +12,7 @@ from app.core.security import (
     get_password_hash,
     verify_password,
 )
-from app.models.user import User, UserRole
+from app.models.user import User
 from app.schemas.user import UserCreate, UserLogin
 
 
@@ -39,7 +39,6 @@ class AuthService:
             username=user_data.username,
             hashed_password=hashed_password,
             full_name=user_data.full_name,
-            role=UserRole.USER.value,  # Use string value "user"
         )
         db.add(db_user)
         db.commit()

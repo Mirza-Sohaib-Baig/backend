@@ -76,7 +76,7 @@ async def get_current_admin_user(
     current_user: User = Depends(get_current_user),
 ) -> User:
     """Get current admin user (legacy - use require_permission instead)"""
-    if not current_user.is_superuser and current_user.role != "admin":
+    if not current_user.is_superuser:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not enough permissions",
