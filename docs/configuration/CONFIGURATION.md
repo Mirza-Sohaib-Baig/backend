@@ -277,10 +277,3 @@ python scripts/create_env.py
 ```bash
 python scripts/migrate_env.py
 ```
-
-
-
-
-
-
-

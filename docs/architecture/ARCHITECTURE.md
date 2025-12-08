@@ -317,10 +317,3 @@ Potential improvements:
 6. **Data Export**: CSV/JSON export functionality
 7. **Search**: Full-text search on scraped content
 8. **Analytics**: Job performance analytics
-
-
-
-
-
-
-

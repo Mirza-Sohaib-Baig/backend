@@ -2,13 +2,15 @@
 Scraped data schemas
 """
 
-from typing import Optional, Dict, Any, List
-from pydantic import BaseModel
 from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel
 
 
 class ScrapedDataResponse(BaseModel):
     """Scraped data response schema"""
+
     id: int
     job_id: int
     task_run_id: Optional[int]
@@ -32,9 +34,9 @@ class ScrapedDataResponse(BaseModel):
 
 class ScrapedDataList(BaseModel):
     """Scraped data list response schema"""
+
     items: list[ScrapedDataResponse]
     total: int
     page: int
     size: int
     pages: int
-

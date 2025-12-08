@@ -5,18 +5,19 @@ Creates scheduled jobs for all available scrapers with sensible defaults
 
 import os
 import sys
-from pathlib import Path
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 # Add parent directory to path
 backend_dir = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_dir))
 
 from sqlalchemy.orm import Session
+
 from app.core.database import SessionLocal
-from app.core.logging_config import setup_logging, get_logger
+from app.core.logging_config import get_logger, setup_logging
+from app.models.scraping_job import JobStatus, ScheduleType, ScraperType, ScrapingJob
 from app.models.user import User
-from app.models.scraping_job import ScrapingJob, JobStatus, ScheduleType, ScraperType
 from app.scheduler.scheduler import schedule_job
 
 setup_logging()
@@ -30,13 +31,13 @@ def get_or_create_admin_user(db: Session) -> User:
     if admin:
         logger.info(f"Using existing admin user: {admin.username}")
         return admin
-    
+
     # Try to find user with username 'admin'
     admin = db.query(User).filter(User.username == "admin").first()
     if admin:
         logger.info(f"Using existing user: {admin.username}")
         return admin
-    
+
     # Don't create admin user automatically - require explicit creation via seeder
     logger.error("No admin user found!")
     logger.error("Please create a super admin user using:")
@@ -58,19 +59,27 @@ def create_scheduled_job(
 ) -> ScrapingJob:
     """Create a scheduled job if it doesn't already exist, or update existing job with same scraper type"""
     # Check if job with same name and scraper type already exists
-    existing = db.query(ScrapingJob).filter(
-        ScrapingJob.name == name,
-        ScrapingJob.scraper_type == scraper_type,
-        ScrapingJob.user_id == user.id,
-    ).first()
-    
-    # Also check for any existing job with same scraper type (to update old jobs)
-    if not existing:
-        existing = db.query(ScrapingJob).filter(
+    existing = (
+        db.query(ScrapingJob)
+        .filter(
+            ScrapingJob.name == name,
             ScrapingJob.scraper_type == scraper_type,
             ScrapingJob.user_id == user.id,
-        ).first()
-    
+        )
+        .first()
+    )
+
+    # Also check for any existing job with same scraper type (to update old jobs)
+    if not existing:
+        existing = (
+            db.query(ScrapingJob)
+            .filter(
+                ScrapingJob.scraper_type == scraper_type,
+                ScrapingJob.user_id == user.id,
+            )
+            .first()
+        )
+
     if existing:
         logger.info(f"Job '{existing.name}' already exists (ID: {existing.id}), updating...")
         # Update all fields
@@ -80,11 +89,11 @@ def create_scheduled_job(
         existing.schedule_config = schedule_config or {}
         existing.config = config or {}
         existing.is_active = True
-        
+
         # Recalculate next_run_at
         now = datetime.now(timezone.utc)
         # If run_immediately flag is set, run in 10 seconds (allows scheduler to pick it up)
-        if hasattr(create_scheduled_job, '_run_immediately') and create_scheduled_job._run_immediately:
+        if hasattr(create_scheduled_job, "_run_immediately") and create_scheduled_job._run_immediately:
             existing.next_run_at = now + timedelta(seconds=10)
             logger.info(f"  → Set to run immediately (in 10 seconds)")
         elif schedule_type == ScheduleType.HOURLY:
@@ -99,19 +108,19 @@ def create_scheduled_job(
         elif schedule_type == ScheduleType.INTERVAL:
             minutes = schedule_config.get("minutes", 60) if schedule_config else 60
             existing.next_run_at = now + timedelta(minutes=minutes)
-        
+
         db.commit()
         db.refresh(existing)
         schedule_job(existing)
         logger.info(f"✓ Updated job '{name}' (ID: {existing.id})")
         return existing
-    
+
     # Calculate next_run_at based on schedule type
     now = datetime.now(timezone.utc)
     next_run_at = None
-    
+
     # Check if run_immediately flag is set (passed via function attribute)
-    run_immediately = getattr(create_scheduled_job, '_run_immediately', False)
+    run_immediately = getattr(create_scheduled_job, "_run_immediately", False)
     if run_immediately:
         next_run_at = now + timedelta(seconds=10)
         logger.info(f"  → Set to run immediately (in 10 seconds)")
@@ -127,7 +136,7 @@ def create_scheduled_job(
     elif schedule_type == ScheduleType.INTERVAL:
         minutes = schedule_config.get("minutes", 60) if schedule_config else 60
         next_run_at = now + timedelta(minutes=minutes)
-    
+
     job = ScrapingJob(
         name=name,
         description=description,
@@ -143,17 +152,17 @@ def create_scheduled_job(
     db.add(job)
     db.commit()
     db.refresh(job)
-    
+
     # Register with scheduler
     schedule_job(job)
     logger.info(f"✓ Created scheduled job: {name} ({scraper_type.value}) - {schedule_type.value}")
-    
+
     return job
 
 
 def setup_default_jobs(run_immediately: bool = False):
     """Set up default scheduled jobs for all scrapers
-    
+
     Args:
         run_immediately: If True, set next_run_at to current time so jobs run immediately
     """
@@ -165,11 +174,11 @@ def setup_default_jobs(run_immediately: bool = False):
             logger.info("MODE: Jobs will run immediately for testing")
         logger.info("=" * 80)
         logger.info("")
-        
+
         # Get or create admin user
         admin_user = get_or_create_admin_user(db)
         logger.info("")
-        
+
         # Define default jobs
         # All jobs run hourly and process sitemap URLs in batches
         default_jobs = [
@@ -206,36 +215,36 @@ def setup_default_jobs(run_immediately: bool = False):
                 },
             },
         ]
-        
+
         created_count = 0
         updated_count = 0
-        
+
         # Set flag for immediate execution if requested
         if run_immediately:
             create_scheduled_job._run_immediately = True
-        
+
         for job_config in default_jobs:
-            existing = db.query(ScrapingJob).filter(
-                ScrapingJob.name == job_config["name"],
-                ScrapingJob.scraper_type == job_config["scraper_type"],
-                ScrapingJob.user_id == admin_user.id,
-            ).first()
-            
+            existing = (
+                db.query(ScrapingJob)
+                .filter(
+                    ScrapingJob.name == job_config["name"],
+                    ScrapingJob.scraper_type == job_config["scraper_type"],
+                    ScrapingJob.user_id == admin_user.id,
+                )
+                .first()
+            )
+
             if existing:
                 updated_count += 1
             else:
                 created_count += 1
-            
-            create_scheduled_job(
-                db=db,
-                user=admin_user,
-                **job_config
-            )
-        
+
+            create_scheduled_job(db=db, user=admin_user, **job_config)
+
         # Clear flag after use
-        if hasattr(create_scheduled_job, '_run_immediately'):
-            delattr(create_scheduled_job, '_run_immediately')
-        
+        if hasattr(create_scheduled_job, "_run_immediately"):
+            delattr(create_scheduled_job, "_run_immediately")
+
         logger.info("")
         logger.info("=" * 80)
         logger.info("SCHEDULED JOBS SETUP COMPLETE!")
@@ -252,38 +261,33 @@ def setup_default_jobs(run_immediately: bool = False):
             logger.info("Jobs will run automatically according to their schedules.")
         logger.info("The scheduler is started automatically when the application starts.")
         logger.info("")
-        
+
     except Exception as e:
         logger.error(f"Error setting up scheduled jobs: {e}", exc_info=True)
         db.rollback()
         return False
     finally:
         db.close()
-    
+
     return True
 
 
 if __name__ == "__main__":
     import argparse
-    
+
     parser = argparse.ArgumentParser(description="Set up default scheduled scraping jobs")
-    parser.add_argument(
-        "--custom",
-        action="store_true",
-        help="Create custom jobs interactively"
-    )
+    parser.add_argument("--custom", action="store_true", help="Create custom jobs interactively")
     parser.add_argument(
         "--run-immediately",
         action="store_true",
-        help="Set jobs to run immediately (in ~10 seconds) for testing"
+        help="Set jobs to run immediately (in ~10 seconds) for testing",
     )
-    
+
     args = parser.parse_args()
-    
+
     if args.custom:
         # TODO: Implement interactive job creation
         logger.info("Interactive mode not yet implemented. Use the API or modify this script.")
     else:
         success = setup_default_jobs(run_immediately=args.run_immediately)
         sys.exit(0 if success else 1)
-

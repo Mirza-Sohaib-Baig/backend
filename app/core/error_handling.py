@@ -4,10 +4,12 @@ Advanced error handling utilities for scrapers
 
 import asyncio
 import time
-from typing import Optional, Callable, Any, Type
 from functools import wraps
+from typing import Any, Callable, Optional, Type
+
 import aiohttp
 import requests
+
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -75,9 +77,7 @@ def exponential_backoff(
                         )
                         await asyncio.sleep(delay)
                     else:
-                        logger.error(
-                            f"All {max_retries} attempts failed for {func.__name__}: {e}"
-                        )
+                        logger.error(f"All {max_retries} attempts failed for {func.__name__}: {e}")
 
             raise last_exception
 
@@ -108,9 +108,7 @@ def exponential_backoff(
                         )
                         time.sleep(delay)
                     else:
-                        logger.error(
-                            f"All {max_retries} attempts failed for {func.__name__}: {e}"
-                        )
+                        logger.error(f"All {max_retries} attempts failed for {func.__name__}: {e}")
 
             raise last_exception
 
@@ -123,9 +121,7 @@ def exponential_backoff(
     return decorator
 
 
-def handle_403_with_backoff(
-    max_retries: int = 5, base_delay: float = 2.0, max_delay: float = 600.0
-):
+def handle_403_with_backoff(max_retries: int = 5, base_delay: float = 2.0, max_delay: float = 600.0):
     """
     Special handling for 403 errors with exponential backoff
 
@@ -219,15 +215,12 @@ def handle_dns_error(max_retries: int = 2, base_delay: float = 10.0):
                 try:
                     return await func(*args, **kwargs)
                 except (aiohttp.ClientConnectorError, aiohttp.ClientOSError) as e:
-                    if "Name or service not known" in str(
-                        e
-                    ) or "nodename nor servname" in str(e):
+                    if "Name or service not known" in str(e) or "nodename nor servname" in str(e):
                         # DNS error
                         if attempt < max_retries - 1:
                             delay = base_delay * (2**attempt)
                             logger.warning(
-                                f"DNS error on attempt {attempt + 1}/{max_retries}. "
-                                f"Retrying in {delay:.2f}s..."
+                                f"DNS error on attempt {attempt + 1}/{max_retries}. " f"Retrying in {delay:.2f}s..."
                             )
                             await asyncio.sleep(delay)
                         else:
@@ -251,15 +244,12 @@ def handle_dns_error(max_retries: int = 2, base_delay: float = 10.0):
                     requests.exceptions.ConnectionError,
                     requests.exceptions.Timeout,
                 ) as e:
-                    if "Name or service not known" in str(
-                        e
-                    ) or "nodename nor servname" in str(e):
+                    if "Name or service not known" in str(e) or "nodename nor servname" in str(e):
                         # DNS error
                         if attempt < max_retries - 1:
                             delay = base_delay * (2**attempt)
                             logger.warning(
-                                f"DNS error on attempt {attempt + 1}/{max_retries}. "
-                                f"Retrying in {delay:.2f}s..."
+                                f"DNS error on attempt {attempt + 1}/{max_retries}. " f"Retrying in {delay:.2f}s..."
                             )
                             time.sleep(delay)
                         else:

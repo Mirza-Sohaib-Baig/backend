@@ -513,10 +513,3 @@ For Windows deployments:
 2. Increase database connection pool
 3. Increase Redis memory
 4. Optimize database queries
-
-
-
-
-
-
-

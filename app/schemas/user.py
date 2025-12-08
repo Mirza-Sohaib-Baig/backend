@@ -2,14 +2,17 @@
 User schemas
 """
 
-from typing import Optional
-from pydantic import BaseModel, EmailStr, Field
 from datetime import datetime
+from typing import Optional
+
+from pydantic import BaseModel, EmailStr, Field
+
 from app.models.user import UserRole
 
 
 class UserCreate(BaseModel):
     """User creation schema"""
+
     email: EmailStr
     username: str = Field(..., min_length=3, max_length=100)
     password: str = Field(..., min_length=8)
@@ -18,12 +21,14 @@ class UserCreate(BaseModel):
 
 class UserLogin(BaseModel):
     """User login schema"""
+
     username: str
     password: str
 
 
 class UserResponse(BaseModel):
     """User response schema"""
+
     id: int
     email: str
     username: str
@@ -38,6 +43,7 @@ class UserResponse(BaseModel):
 
 class Token(BaseModel):
     """Token response schema"""
+
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
@@ -45,11 +51,13 @@ class Token(BaseModel):
 
 class TokenRefresh(BaseModel):
     """Token refresh request schema"""
+
     refresh_token: str
 
 
 class UserWithPermissionsResponse(BaseModel):
     """User response schema with permissions (for frontend)"""
+
     id: int
     email: str
     username: str

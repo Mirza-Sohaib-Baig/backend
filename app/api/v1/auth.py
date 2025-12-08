@@ -7,9 +7,9 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_active_user
-from app.schemas.user import UserCreate, UserResponse, UserLogin, Token, TokenRefresh, UserWithPermissionsResponse
-from app.services.auth_service import AuthService
 from app.models.user import User
+from app.schemas.user import Token, TokenRefresh, UserCreate, UserLogin, UserResponse, UserWithPermissionsResponse
+from app.services.auth_service import AuthService
 
 router = APIRouter()
 
@@ -55,13 +55,13 @@ def get_current_user_info(
 ):
     """Get current user information with permissions (for frontend)"""
     from app.core.rbac import get_user_permissions
-    
+
     # Get user's effective permissions
     permissions = get_user_permissions(current_user, db)
-    
+
     # Get role objects
     roles = [{"id": r.id, "name": r.name, "description": r.description} for r in current_user.roles if r.is_active]
-    
+
     return {
         "id": current_user.id,
         "email": current_user.email,
@@ -73,4 +73,3 @@ def get_current_user_info(
         "permissions": list(permissions),  # List of permission strings for frontend
         "created_at": current_user.created_at,
     }
-

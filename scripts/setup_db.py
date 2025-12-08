@@ -4,8 +4,8 @@ Creates database, runs migrations, and optionally initializes permissions and su
 Uses DATABASE_URL from environment variables
 """
 
-import sys
 import subprocess
+import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -14,8 +14,9 @@ backend_dir = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_dir))
 
 from sqlalchemy import create_engine, text
+
 from app.core.config import settings
-from app.core.logging_config import setup_logging, get_logger
+from app.core.logging_config import get_logger, setup_logging
 
 setup_logging()
 logger = get_logger(__name__)
@@ -118,18 +119,16 @@ def create_super_admin():
     """Create super admin user interactively using seeder"""
     logger.info("Creating super admin user...")
     try:
+        import getpass
+
         from app.core.database import SessionLocal
         from app.seeders.super_admin_seeder import SuperAdminSeeder
-        import getpass
 
         db = SessionLocal()
         try:
             # Get admin details
             username = input("Enter super admin username [admin]: ").strip() or "admin"
-            email = (
-                input("Enter super admin email [admin@example.com]: ").strip()
-                or "admin@example.com"
-            )
+            email = input("Enter super admin email [admin@example.com]: ").strip() or "admin@example.com"
             password = getpass.getpass("Enter super admin password: ")
             password_confirm = getpass.getpass("Confirm password: ")
 
@@ -138,9 +137,7 @@ def create_super_admin():
                 return False
 
             # Use seeder to create super admin
-            seeder = SuperAdminSeeder(
-                db=db, username=username, email=email, password=password
-            )
+            seeder = SuperAdminSeeder(db=db, username=username, email=email, password=password)
             return seeder.seed()
 
         finally:
@@ -166,9 +163,7 @@ def main():
         action="store_true",
         help="Skip permissions and roles initialization",
     )
-    parser.add_argument(
-        "--skip-admin", action="store_true", help="Skip super admin creation"
-    )
+    parser.add_argument("--skip-admin", action="store_true", help="Skip super admin creation")
     parser.add_argument(
         "--admin-username",
         default="admin",

@@ -1,14 +1,3 @@
 """
 RQ worker module
 """
-
-
-
-
-
-
-
-
-
-
-

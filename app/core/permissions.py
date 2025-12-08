@@ -186,4 +186,3 @@ def get_all_permissions() -> List[Permission]:
 def get_permissions_by_group(group: str) -> List[Permission]:
     """Get permissions by group"""
     return PERMISSION_GROUPS.get(group, [])
-

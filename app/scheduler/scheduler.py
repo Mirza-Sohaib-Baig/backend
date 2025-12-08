@@ -5,21 +5,22 @@ Task scheduler using APScheduler
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+
 from apscheduler.schedulers.background import BackgroundScheduler
-from apscheduler.triggers.interval import IntervalTrigger
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
+from apscheduler.triggers.interval import IntervalTrigger
+from rq import Retry
+from sqlalchemy import String, cast
 from sqlalchemy.orm import Session
-from sqlalchemy import cast, String
 
+from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.logging_config import get_logger
-from app.core.config import settings
-from app.models.scraping_job import ScrapingJob, JobStatus, ScheduleType
-from app.services.scraper_service import ScraperService
+from app.models.scraping_job import JobStatus, ScheduleType, ScrapingJob
 from app.rq_config import get_queue, get_queue_map
+from app.services.scraper_service import ScraperService
 from app.tasks.scraping_tasks import run_scraping_job
-from rq import Retry
 
 logger = get_logger(__name__)
 
@@ -40,13 +41,17 @@ def enqueue_scraping_job(job_id: int):
 
         # Check if there's already a running job for this scraper type
         # This prevents multiple concurrent jobs for the same scraper
-        running_job = db.query(ScrapingJob).filter(
-            ScrapingJob.scraper_type == job.scraper_type,
-            ScrapingJob.status == JobStatus.RUNNING,
-            ScrapingJob.id != job_id,  # Exclude current job
-            ScrapingJob.is_active == True
-        ).first()
-        
+        running_job = (
+            db.query(ScrapingJob)
+            .filter(
+                ScrapingJob.scraper_type == job.scraper_type,
+                ScrapingJob.status == JobStatus.RUNNING,
+                ScrapingJob.id != job_id,  # Exclude current job
+                ScrapingJob.is_active == True,
+            )
+            .first()
+        )
+
         if running_job:
             logger.info(
                 f"Job {job_id} ({job.name}) skipped - another job ({running_job.id}: {running_job.name}) "
@@ -59,10 +64,10 @@ def enqueue_scraping_job(job_id: int):
             return
 
         logger.info(f"Enqueuing scheduled job {job_id}: {job.name} (scraper: {job.scraper_type.value})")
-        
+
         # Get queue map (will initialize if needed)
         queue_map = get_queue_map()
-        
+
         # Get the appropriate queue for this scraper
         queue = queue_map.get(job.scraper_type.value)
         if not queue:
@@ -71,7 +76,7 @@ def enqueue_scraping_job(job_id: int):
                 f"Available queues: {list(queue_map.keys())}"
             )
             return
-        
+
         # Check if there are already jobs in the queue for this scraper type
         queue_jobs = queue.jobs
         if queue_jobs:
@@ -79,16 +84,16 @@ def enqueue_scraping_job(job_id: int):
                 f"Queue {job.scraper_type.value} has {len(queue_jobs)} job(s) waiting. "
                 f"New job will be processed after existing jobs complete."
             )
-        
+
         # Enqueue job to RQ with retry support
         rq_job = queue.enqueue(
             run_scraping_job,
             job_id,
             job.user_id,
             retry=Retry(max=3, interval=[10, 30, 60]),  # Exponential backoff: 10s, 30s, 60s
-            result_ttl=settings.RQ_RESULT_TTL  # Keep results for configured duration
+            result_ttl=settings.RQ_RESULT_TTL,  # Keep results for configured duration
         )
-        
+
         logger.info(f"Job {job_id} enqueued to RQ with job ID: {rq_job.id}")
 
         # Update next run time based on schedule
@@ -172,10 +177,10 @@ def execute_job_immediately(job_id: int):
         if not job:
             logger.error(f"Job {job_id} not found")
             return None
-        
+
         # Get queue map (will initialize if needed)
         queue_map = get_queue_map()
-        
+
         # Get the appropriate queue for this scraper
         queue = queue_map.get(job.scraper_type.value)
         if not queue:
@@ -184,20 +189,23 @@ def execute_job_immediately(job_id: int):
                 f"Available queues: {list(queue_map.keys())}"
             )
             return None
-        
+
         # Enqueue job to RQ
         rq_job = queue.enqueue(
             run_scraping_job,
             job_id,
             job.user_id,
             retry=Retry(max=3, interval=[10, 30, 60]),
-            result_ttl=settings.RQ_RESULT_TTL  # Keep results for configured duration
+            result_ttl=settings.RQ_RESULT_TTL,  # Keep results for configured duration
         )
-        
+
         logger.info(f"Job {job_id} enqueued for immediate execution with RQ job ID: {rq_job.id}")
         return rq_job.id
     except Exception as e:
-        logger.error(f"Error enqueuing job {job_id} for immediate execution: {str(e)}", exc_info=True)
+        logger.error(
+            f"Error enqueuing job {job_id} for immediate execution: {str(e)}",
+            exc_info=True,
+        )
         return None
     finally:
         db.close()
@@ -209,13 +217,17 @@ def load_scheduled_jobs():
     try:
         # Cast enum to string to compare with lowercase value
         # This avoids SQLAlchemy using enum name instead of value
-        jobs = db.query(ScrapingJob).filter(
-            ScrapingJob.is_active == True,
-            cast(ScrapingJob.schedule_type, String) != "manual",
-        ).all()
+        jobs = (
+            db.query(ScrapingJob)
+            .filter(
+                ScrapingJob.is_active == True,
+                cast(ScrapingJob.schedule_type, String) != "manual",
+            )
+            .all()
+        )
 
         now = datetime.now(timezone.utc)
-        
+
         # Group jobs by scraper type to stagger same-type jobs
         jobs_to_enqueue = {}
         for job in jobs:
@@ -223,7 +235,7 @@ def load_scheduled_jobs():
             scraper_type = job.scraper_type.value
             if scraper_type not in jobs_to_enqueue:
                 jobs_to_enqueue[scraper_type] = []
-            
+
             # If job's next_run_at is in the past, mark it for immediate enqueuing
             if job.next_run_at:
                 # Ensure both datetimes are timezone-aware for comparison
@@ -234,13 +246,14 @@ def load_scheduled_jobs():
                 elif next_run.tzinfo != timezone.utc:
                     # Convert to UTC if different timezone
                     next_run = next_run.astimezone(timezone.utc)
-                
+
                 if next_run <= now:
                     jobs_to_enqueue[scraper_type].append(job)
-        
+
         # Stagger job enqueuing to avoid thundering herd problem
         # Add delays between jobs of the same type, especially for HousingWire
         import time as time_module
+
         for scraper_type, jobs_to_enq in jobs_to_enqueue.items():
             for idx, job in enumerate(jobs_to_enq):
                 logger.info(
@@ -248,13 +261,15 @@ def load_scheduled_jobs():
                     f"({job.next_run_at}), enqueuing immediately"
                 )
                 enqueue_scraping_job(job.id)
-                
+
                 # Add delay between jobs of the same type to avoid rate limiting
                 # HousingWire needs longer delays due to aggressive rate limiting
                 if idx < len(jobs_to_enq) - 1:  # Don't delay after last job
                     if scraper_type == "housingwire":
                         delay = settings.HOUSINGWIRE_JOB_ENQUEUE_DELAY
-                        logger.info(f"Waiting {delay} seconds before enqueuing next HousingWire job to avoid rate limiting...")
+                        logger.info(
+                            f"Waiting {delay} seconds before enqueuing next HousingWire job to avoid rate limiting..."
+                        )
                     else:
                         delay = settings.DEFAULT_JOB_ENQUEUE_DELAY
                     time_module.sleep(delay)
@@ -279,4 +294,3 @@ def shutdown_scheduler():
     if scheduler.running:
         scheduler.shutdown()
         logger.info("Scheduler shut down")
-

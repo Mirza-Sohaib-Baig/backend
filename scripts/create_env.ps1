@@ -20,7 +20,7 @@ if (Test-Path $envPath) {
             $existingValues[$key] = $value
         }
     }
-    
+
     # Create backup
     Copy-Item $envPath $backupPath -Force
     Write-Host "✅ Created backup: $backupPath" -ForegroundColor Green
@@ -67,16 +67,3 @@ if ($existingValues.Count -gt 0) {
     Write-Host "   - SECRET_KEY: Generate a secure key (python scripts/generate_secret_key.py)" -ForegroundColor Yellow
     Write-Host "   - REDIS_URL: Redis connection (if using RQ)" -ForegroundColor Yellow
 }
-
-
-
-
-
-
-
-
-
-
-
-
-

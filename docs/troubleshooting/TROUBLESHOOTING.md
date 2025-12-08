@@ -91,10 +91,10 @@
    ```bash
    # Linux/macOS
    redis-server
-   
+
    # Windows (WSL)
    redis-server
-   
+
    # Systemd
    sudo systemctl start redis
    ```
@@ -221,7 +221,7 @@
    ```python
    from app.scrapers.factory import ScraperFactory
    from app.models.scraping_job import ScraperType
-   
+
    scraper = ScraperFactory.create_scraper(ScraperType.REGGORA)
    result = scraper.scrape_url("https://example.com")
    print(result)
@@ -448,10 +448,3 @@ When reporting issues, include:
 3. Configuration (sanitized, no secrets)
 4. Steps to reproduce
 5. Environment details (OS, Python version, etc.)
-
-
-
-
-
-
-

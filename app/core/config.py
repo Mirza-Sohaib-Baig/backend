@@ -2,9 +2,10 @@
 Application configuration
 """
 
-from typing import List, Optional, Union, Any
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import Any, List, Optional, Union
+
 from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -36,9 +37,7 @@ class Settings(BaseSettings):
     # JWT
     SECRET_KEY: str = Field(..., env="SECRET_KEY")
     ALGORITHM: str = Field(default="HS256", env="ALGORITHM")
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(
-        default=30, env="ACCESS_TOKEN_EXPIRE_MINUTES"
-    )
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, env="ACCESS_TOKEN_EXPIRE_MINUTES")
     REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=7, env="REFRESH_TOKEN_EXPIRE_DAYS")
 
     # Redis (for RQ queue system)
@@ -51,23 +50,21 @@ class Settings(BaseSettings):
 
     # Scraper settings
     DEFAULT_SCRAPER_DELAY: float = Field(default=1.0, env="DEFAULT_SCRAPER_DELAY")
-    MAX_CONCURRENT_SCRAPERS: int = Field(
-        default=3, env="MAX_CONCURRENT_SCRAPERS"
-    )
+    MAX_CONCURRENT_SCRAPERS: int = Field(default=3, env="MAX_CONCURRENT_SCRAPERS")
     SCRAPER_TIMEOUT: int = Field(default=30, env="SCRAPER_TIMEOUT")
     SCRAPER_BATCH_SIZE: int = Field(default=50, env="SCRAPER_BATCH_SIZE")
-    
+
     # Scraper-specific delays (can override DEFAULT_SCRAPER_DELAY)
     REGGORA_SCRAPER_DELAY: Optional[float] = Field(default=None, env="REGGORA_SCRAPER_DELAY")
     FANNIE_MAE_SCRAPER_DELAY: Optional[float] = Field(default=None, env="FANNIE_MAE_SCRAPER_DELAY")
     HOUSINGWIRE_SCRAPER_DELAY: Optional[float] = Field(default=None, env="HOUSINGWIRE_SCRAPER_DELAY")
-    
+
     # Scraper-specific batch sizes (can override SCRAPER_BATCH_SIZE)
     REGGORA_SCRAPER_BATCH_SIZE: Optional[int] = Field(default=None, env="REGGORA_SCRAPER_BATCH_SIZE")
     FANNIE_MAE_SCRAPER_BATCH_SIZE: Optional[int] = Field(default=None, env="FANNIE_MAE_SCRAPER_BATCH_SIZE")
     HOUSINGWIRE_SCRAPER_BATCH_SIZE: Optional[int] = Field(default=None, env="HOUSINGWIRE_SCRAPER_BATCH_SIZE")
-    
-    @field_validator('REGGORA_SCRAPER_DELAY', mode='before')
+
+    @field_validator("REGGORA_SCRAPER_DELAY", mode="before")
     @classmethod
     def parse_reggora_delay(cls, v: Union[str, float, None]) -> Optional[float]:
         """Convert empty strings to None"""
@@ -75,12 +72,12 @@ class Settings(BaseSettings):
             return None
         if isinstance(v, str):
             v = v.strip()
-            if v == '':
+            if v == "":
                 return None
             return float(v)
         return v
-    
-    @field_validator('FANNIE_MAE_SCRAPER_DELAY', mode='before')
+
+    @field_validator("FANNIE_MAE_SCRAPER_DELAY", mode="before")
     @classmethod
     def parse_fannie_mae_delay(cls, v: Union[str, float, None]) -> Optional[float]:
         """Convert empty strings to None"""
@@ -88,12 +85,12 @@ class Settings(BaseSettings):
             return None
         if isinstance(v, str):
             v = v.strip()
-            if v == '':
+            if v == "":
                 return None
             return float(v)
         return v
-    
-    @field_validator('HOUSINGWIRE_SCRAPER_DELAY', mode='before')
+
+    @field_validator("HOUSINGWIRE_SCRAPER_DELAY", mode="before")
     @classmethod
     def parse_housingwire_delay(cls, v: Union[str, float, None]) -> Optional[float]:
         """Convert empty strings to None"""
@@ -101,12 +98,12 @@ class Settings(BaseSettings):
             return None
         if isinstance(v, str):
             v = v.strip()
-            if v == '':
+            if v == "":
                 return None
             return float(v)
         return v
-    
-    @field_validator('REGGORA_SCRAPER_BATCH_SIZE', mode='before')
+
+    @field_validator("REGGORA_SCRAPER_BATCH_SIZE", mode="before")
     @classmethod
     def parse_reggora_batch_size(cls, v: Union[str, int, None]) -> Optional[int]:
         """Convert empty strings to None"""
@@ -114,12 +111,12 @@ class Settings(BaseSettings):
             return None
         if isinstance(v, str):
             v = v.strip()
-            if v == '':
+            if v == "":
                 return None
             return int(v)
         return v
-    
-    @field_validator('FANNIE_MAE_SCRAPER_BATCH_SIZE', mode='before')
+
+    @field_validator("FANNIE_MAE_SCRAPER_BATCH_SIZE", mode="before")
     @classmethod
     def parse_fannie_mae_batch_size(cls, v: Union[str, int, None]) -> Optional[int]:
         """Convert empty strings to None"""
@@ -127,12 +124,12 @@ class Settings(BaseSettings):
             return None
         if isinstance(v, str):
             v = v.strip()
-            if v == '':
+            if v == "":
                 return None
             return int(v)
         return v
-    
-    @field_validator('HOUSINGWIRE_SCRAPER_BATCH_SIZE', mode='before')
+
+    @field_validator("HOUSINGWIRE_SCRAPER_BATCH_SIZE", mode="before")
     @classmethod
     def parse_housingwire_batch_size(cls, v: Union[str, int, None]) -> Optional[int]:
         """Convert empty strings to None"""
@@ -140,36 +137,36 @@ class Settings(BaseSettings):
             return None
         if isinstance(v, str):
             v = v.strip()
-            if v == '':
+            if v == "":
                 return None
             return int(v)
         return v
-    
+
     # Scraper-specific download directories
     REGGORA_DOWNLOADS_DIR: str = Field(default="downloads/reggora", env="REGGORA_DOWNLOADS_DIR")
     FANNIE_MAE_DOWNLOADS_DIR: str = Field(default="downloads/fannie_mae", env="FANNIE_MAE_DOWNLOADS_DIR")
     HOUSINGWIRE_DOWNLOADS_DIR: str = Field(default="downloads/housingwire", env="HOUSINGWIRE_DOWNLOADS_DIR")
-    
+
     # HousingWire authentication settings
     HOUSINGWIRE_SESSION_FILE: Optional[str] = Field(default=None, env="HOUSINGWIRE_SESSION_FILE")
     HOUSINGWIRE_TOKEN_URL: Optional[str] = Field(default=None, env="HOUSINGWIRE_TOKEN_URL")
     HOUSINGWIRE_EMAIL: Optional[str] = Field(default=None, env="HOUSINGWIRE_EMAIL")
     HOUSINGWIRE_TOKEN: Optional[str] = Field(default=None, env="HOUSINGWIRE_TOKEN")
-    
+
     # HousingWire scheduler settings
     HOUSINGWIRE_JOB_ENQUEUE_DELAY: int = Field(
-        default=120, 
+        default=120,
         env="HOUSINGWIRE_JOB_ENQUEUE_DELAY",
-        description="Delay in seconds between enqueuing multiple HousingWire jobs to avoid rate limiting"
+        description="Delay in seconds between enqueuing multiple HousingWire jobs to avoid rate limiting",
     )
-    
+
     # General scheduler job enqueue delays
     DEFAULT_JOB_ENQUEUE_DELAY: int = Field(
         default=5,
         env="DEFAULT_JOB_ENQUEUE_DELAY",
-        description="Default delay in seconds between enqueuing multiple jobs of the same scraper type"
+        description="Default delay in seconds between enqueuing multiple jobs of the same scraper type",
     )
-    
+
     def get_scraper_delay(self, scraper_type: str) -> float:
         """Get delay for a specific scraper type"""
         delay_map = {
@@ -178,7 +175,7 @@ class Settings(BaseSettings):
             "housingwire": self.HOUSINGWIRE_SCRAPER_DELAY,
         }
         return delay_map.get(scraper_type.lower()) or self.DEFAULT_SCRAPER_DELAY
-    
+
     def get_scraper_batch_size(self, scraper_type: str) -> int:
         """Get batch size for a specific scraper type"""
         batch_size_map = {
@@ -197,4 +194,3 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-

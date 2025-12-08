@@ -5,10 +5,12 @@ Revises: 1d707375b025
 Create Date: 2025-11-27 15:00:00.000000
 
 """
+
 # pyright: reportAttributeAccessIssue=false
 # pylint: disable=no-member
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
+
 from alembic import op
 
 # revision identifiers, used by Alembic.
@@ -20,7 +22,7 @@ depends_on = None
 
 def upgrade() -> None:
     """Add enhanced metadata fields to housingwire_articles table.
-    
+
     Adds columns for author_link, author_bio, author_image_url, primary_category,
     secondary_categories, and article_metadata. Also creates an index on primary_category.
     """
@@ -49,9 +51,7 @@ def upgrade() -> None:
     )
     op.add_column(  # type: ignore[attr-defined]
         "housingwire_articles",
-        sa.Column(
-            "article_metadata", postgresql.JSON(astext_type=sa.Text()), nullable=True
-        ),
+        sa.Column("article_metadata", postgresql.JSON(astext_type=sa.Text()), nullable=True),
     )
 
     # Create index on primary_category for better query performance
@@ -65,7 +65,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Remove enhanced metadata fields from housingwire_articles table.
-    
+
     Drops the index on primary_category and removes all added columns.
     """
     # Drop index first

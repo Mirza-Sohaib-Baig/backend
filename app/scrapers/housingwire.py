@@ -7,7 +7,7 @@ import json
 import re
 import time
 import xml.etree.ElementTree as ET
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 import requests
@@ -15,11 +15,11 @@ from bs4 import BeautifulSoup, Tag
 from dateutil import parser as date_parser
 from sqlalchemy import desc
 
-from app.scrapers.base import BaseScraper, ScraperResult
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.logging_config import get_logger
-from app.models.scraper_specific import HousingWireSitemapUrl, HousingWireArticle
+from app.models.scraper_specific import HousingWireArticle, HousingWireSitemapUrl
+from app.scrapers.base import BaseScraper, ScraperResult
 from app.scrapers.housingwire_auth import setup_authentication
 
 # Use scraper-specific logger for better debugging
@@ -41,10 +41,7 @@ class HousingWireScraper(BaseScraper):
                     "AppleWebKit/537.36 (KHTML, like Gecko) "
                     "Chrome/91.0.4472.124 Safari/537.36"
                 ),
-                "Accept": (
-                    "text/html,application/xhtml+xml,application/xml;q=0.9,"
-                    "image/webp,*/*;q=0.8"
-                ),
+                "Accept": ("text/html,application/xhtml+xml,application/xml;q=0.9," "image/webp,*/*;q=0.8"),
                 "Accept-Language": "en-US,en;q=0.5",
             }
         )
@@ -65,14 +62,10 @@ class HousingWireScraper(BaseScraper):
         auth_method = self._get_auth_method(session_file, token_url, email, token)
 
         if auth_method == "none":
-            logger.debug(
-                "No HousingWire authentication credentials found - proceeding without login"
-            )
+            logger.debug("No HousingWire authentication credentials found - proceeding without login")
             return
 
-        logger.info(
-            "Setting up HousingWire authentication using method: %s", auth_method
-        )
+        logger.info("Setting up HousingWire authentication using method: %s", auth_method)
 
         # Set up authentication
         self._auth = setup_authentication(
@@ -89,9 +82,7 @@ class HousingWireScraper(BaseScraper):
             # Refresh will happen after scraping completes to update cookies for next job
             # This avoids unnecessary network requests and rate limiting
         else:
-            logger.warning(
-                "HousingWire authentication failed, proceeding without authentication"
-            )
+            logger.warning("HousingWire authentication failed, proceeding without authentication")
 
     def _get_auth_method(
         self,
@@ -128,9 +119,7 @@ class HousingWireScraper(BaseScraper):
         """
         if self._auth and self._auth.is_authenticated:
             session_file = settings.HOUSINGWIRE_SESSION_FILE or "session.txt"
-            if self._auth.save_session(
-                session_file, refresh_before_save=refresh_before_save
-            ):
+            if self._auth.save_session(session_file, refresh_before_save=refresh_before_save):
                 logger.info(
                     "Updated HousingWire session saved to %s (cookies refreshed: %s)",
                     session_file,
@@ -147,9 +136,7 @@ class HousingWireScraper(BaseScraper):
                 # Save refreshed session immediately
                 session_file = settings.HOUSINGWIRE_SESSION_FILE or "session.txt"
                 if self._auth.save_session(session_file, refresh_before_save=False):
-                    logger.info(
-                        "Refreshed HousingWire session saved to %s", session_file
-                    )
+                    logger.info("Refreshed HousingWire session saved to %s", session_file)
                 else:
                     logger.warning("Failed to save refreshed HousingWire session")
             else:
@@ -168,9 +155,7 @@ class HousingWireScraper(BaseScraper):
         logger.info("Fetching URLs from HousingWire sitemap...")
         try:
             urls = self._fetch_urls_from_sitemap()
-            logger.info(
-                "✓ Successfully fetched %d URLs from sitemap/database", len(urls)
-            )
+            logger.info("✓ Successfully fetched %d URLs from sitemap/database", len(urls))
         except Exception as e:
             logger.error("✗ Error fetching URLs from sitemap: %s", e, exc_info=True)
             # Return empty list to prevent job from hanging
@@ -178,26 +163,21 @@ class HousingWireScraper(BaseScraper):
         self._urls_cache = urls
 
         if not urls:
-            logger.warning(
-                "No URLs found from sitemap! This may indicate a problem with sitemap fetching."
-            )
+            logger.warning("No URLs found from sitemap! This may indicate a problem with sitemap fetching.")
             return []
 
         # Filter out already-scraped URLs
         new_urls = self._filter_already_scraped(urls)
         filtered_count = len(urls) - len(new_urls)
         logger.info(
-            "Found %d URLs from sitemap, %d new URLs to scrape "
-            "(filtered out %d already-scraped URLs)",
+            "Found %d URLs from sitemap, %d new URLs to scrape " "(filtered out %d already-scraped URLs)",
             len(urls),
             len(new_urls),
             filtered_count,
         )
 
         if not new_urls:
-            logger.warning(
-                "All URLs have already been scraped! No new URLs to process."
-            )
+            logger.warning("All URLs have already been scraped! No new URLs to process.")
 
         return new_urls
 
@@ -231,9 +211,10 @@ class HousingWireScraper(BaseScraper):
 
             # Use Redis lock to ensure only one HousingWire job fetches sitemap at a time
             # This prevents multiple jobs from hitting rate limits simultaneously
-            from app.rq_config import get_redis_connection
             import random
             from datetime import datetime, timezone
+
+            from app.rq_config import get_redis_connection
 
             redis_conn = get_redis_connection()
             lock_key = "housingwire:sitemap_fetch_lock"
@@ -250,12 +231,8 @@ class HousingWireScraper(BaseScraper):
                         last_fetch_time_str = last_fetch_time_raw.decode("utf-8")
                     else:
                         last_fetch_time_str = str(last_fetch_time_raw)
-                    last_fetch = datetime.fromtimestamp(
-                        float(last_fetch_time_str), tz=timezone.utc
-                    )
-                    time_since_fetch = (
-                        datetime.now(timezone.utc) - last_fetch
-                    ).total_seconds()
+                    last_fetch = datetime.fromtimestamp(float(last_fetch_time_str), tz=timezone.utc)
+                    time_since_fetch = (datetime.now(timezone.utc) - last_fetch).total_seconds()
                     if time_since_fetch < 600:  # Less than 10 minutes ago
                         logger.info(
                             "Another job fetched sitemap %d seconds ago, waiting and using cache...",
@@ -266,9 +243,7 @@ class HousingWireScraper(BaseScraper):
                         # Try cache again
                         cached_urls = (
                             db.query(HousingWireSitemapUrl.page_url)
-                            .order_by(
-                                desc(HousingWireSitemapUrl.last_modified).nulls_last()
-                            )
+                            .order_by(desc(HousingWireSitemapUrl.last_modified).nulls_last())
                             .all()
                         )
                         if cached_urls:
@@ -289,18 +264,12 @@ class HousingWireScraper(BaseScraper):
             while waited < max_wait:
                 # Try to acquire lock (set if not exists)
                 # set() with nx=True returns True if key was set, False if key already exists
-                lock_acquired = bool(
-                    redis_conn.set(lock_key, "locked", nx=True, ex=lock_timeout)
-                )
+                lock_acquired = bool(redis_conn.set(lock_key, "locked", nx=True, ex=lock_timeout))
                 if lock_acquired:
-                    logger.info(
-                        "Acquired sitemap fetch lock, proceeding with sitemap fetch..."
-                    )
+                    logger.info("Acquired sitemap fetch lock, proceeding with sitemap fetch...")
                     # Add random jitter (30-60 seconds) to spread out requests even with lock
                     jitter = random.randint(30, 60)
-                    logger.info(
-                        f"Waiting {jitter} seconds (random jitter) before fetching sitemap..."
-                    )
+                    logger.info(f"Waiting {jitter} seconds (random jitter) before fetching sitemap...")
                     time.sleep(jitter)
                     break
                 else:
@@ -313,9 +282,7 @@ class HousingWireScraper(BaseScraper):
                     # Check cache again - another job might have populated it
                     cached_urls = (
                         db.query(HousingWireSitemapUrl.page_url)
-                        .order_by(
-                            desc(HousingWireSitemapUrl.last_modified).nulls_last()
-                        )
+                        .order_by(desc(HousingWireSitemapUrl.last_modified).nulls_last())
                         .all()
                     )
                     if cached_urls:
@@ -343,9 +310,7 @@ class HousingWireScraper(BaseScraper):
                     )
                     return [url[0] for url in cached_urls]
                 else:
-                    logger.error(
-                        "No cached URLs available in database and could not fetch sitemap"
-                    )
+                    logger.error("No cached URLs available in database and could not fetch sitemap")
                     return []
 
             try:
@@ -358,15 +323,11 @@ class HousingWireScraper(BaseScraper):
                 )
 
                 if not sitemap_urls:
-                    logger.warning(
-                        "No sitemaps found in index, using cached URLs from database"
-                    )
+                    logger.warning("No sitemaps found in index, using cached URLs from database")
                     # Try to get URLs from database cache
                     cached_urls = (
                         db.query(HousingWireSitemapUrl.page_url)
-                        .order_by(
-                            desc(HousingWireSitemapUrl.last_modified).nulls_last()
-                        )
+                        .order_by(desc(HousingWireSitemapUrl.last_modified).nulls_last())
                         .all()
                     )
                     if cached_urls:
@@ -476,9 +437,7 @@ class HousingWireScraper(BaseScraper):
             # Store URLs in database
             logger.info("Storing %d URLs in database...", len(all_urls_data))
             # First, get all existing URLs in a single query for efficiency
-            existing_urls = set(
-                url[0] for url in db.query(HousingWireSitemapUrl.page_url).all()
-            )
+            existing_urls = set(url[0] for url in db.query(HousingWireSitemapUrl.page_url).all())
 
             stored_count = 0
             from sqlalchemy.exc import IntegrityError
@@ -521,13 +480,8 @@ class HousingWireScraper(BaseScraper):
                         # Handle race condition: another process inserted this URL
                         db.rollback()
                         # Re-query to get updated set
-                        existing_urls = set(
-                            url[0]
-                            for url in db.query(HousingWireSitemapUrl.page_url).all()
-                        )
-                        logger.debug(
-                            "Duplicate URL detected (race condition): %s", page_url
-                        )
+                        existing_urls = set(url[0] for url in db.query(HousingWireSitemapUrl.page_url).all())
+                        logger.debug("Duplicate URL detected (race condition): %s", page_url)
                         continue
                     except Exception as e:
                         logger.error("Error storing sitemap URL %s: %s", page_url, e)
@@ -606,9 +560,7 @@ class HousingWireScraper(BaseScraper):
         finally:
             db.close()
 
-    def _get_sitemap_urls(
-        self, sitemap_index_url: str, max_retries: int = 5
-    ) -> List[str]:
+    def _get_sitemap_urls(self, sitemap_index_url: str, max_retries: int = 5) -> List[str]:
         """Get sitemap URLs from sitemap index with improved rate limiting"""
         for attempt in range(max_retries):
             try:
@@ -632,8 +584,7 @@ class HousingWireScraper(BaseScraper):
                         try:
                             wait_time = int(retry_after)
                             logger.warning(
-                                "Rate limited (429) for sitemap index. Retry-After: %d seconds. "
-                                "Attempt %d/%d",
+                                "Rate limited (429) for sitemap index. Retry-After: %d seconds. " "Attempt %d/%d",
                                 wait_time,
                                 attempt + 1,
                                 max_retries,
@@ -641,8 +592,7 @@ class HousingWireScraper(BaseScraper):
                         except ValueError:
                             wait_time = min(60 * (2**attempt), 300)  # Cap at 5 minutes
                             logger.warning(
-                                "Rate limited (429) for sitemap index. Waiting %d seconds. "
-                                "Attempt %d/%d",
+                                "Rate limited (429) for sitemap index. Waiting %d seconds. " "Attempt %d/%d",
                                 wait_time,
                                 attempt + 1,
                                 max_retries,
@@ -651,8 +601,7 @@ class HousingWireScraper(BaseScraper):
                         # Exponential backoff for 429: 60s, 120s, 240s, 300s, 300s
                         wait_time = min(60 * (2**attempt), 300)  # Cap at 5 minutes
                         logger.warning(
-                            "Rate limited (429) for sitemap index. Waiting %d seconds. "
-                            "Attempt %d/%d",
+                            "Rate limited (429) for sitemap index. Waiting %d seconds. " "Attempt %d/%d",
                             wait_time,
                             attempt + 1,
                             max_retries,
@@ -668,9 +617,7 @@ class HousingWireScraper(BaseScraper):
                         )
                         return []
                 else:
-                    logger.warning(
-                        "Attempt %d failed for sitemap index: %s", attempt + 1, e
-                    )
+                    logger.warning("Attempt %d failed for sitemap index: %s", attempt + 1, e)
                     if attempt < max_retries - 1:
                         wait_time = (attempt + 1) * 5
                         time.sleep(wait_time)
@@ -681,22 +628,16 @@ class HousingWireScraper(BaseScraper):
                         )
                         return []
             except requests.RequestException as e:
-                logger.warning(
-                    "Attempt %d failed for sitemap index: %s", attempt + 1, e
-                )
+                logger.warning("Attempt %d failed for sitemap index: %s", attempt + 1, e)
                 if attempt < max_retries - 1:
                     wait_time = (attempt + 1) * 5
                     time.sleep(wait_time)
                 else:
-                    logger.error(
-                        "Failed to fetch sitemap index after %d attempts", max_retries
-                    )
+                    logger.error("Failed to fetch sitemap index after %d attempts", max_retries)
                     return []
         return []  # Fallback if loop completes without return
 
-    def _get_urls_from_sitemap(
-        self, sitemap_url: str, max_retries: int = 3
-    ) -> List[Dict[str, Any]]:
+    def _get_urls_from_sitemap(self, sitemap_url: str, max_retries: int = 3) -> List[Dict[str, Any]]:
         """Get URLs from a single sitemap with improved rate limiting"""
         for attempt in range(max_retries):
             try:
@@ -729,8 +670,7 @@ class HousingWireScraper(BaseScraper):
                         try:
                             wait_time = int(retry_after)
                             logger.warning(
-                                "Rate limited (429) for sitemap %s. Retry-After: %d seconds. "
-                                "Attempt %d/%d",
+                                "Rate limited (429) for sitemap %s. Retry-After: %d seconds. " "Attempt %d/%d",
                                 sitemap_url,
                                 wait_time,
                                 attempt + 1,
@@ -740,8 +680,7 @@ class HousingWireScraper(BaseScraper):
                             # If Retry-After is not a number, use exponential backoff
                             wait_time = min(60 * (2**attempt), 300)  # Cap at 5 minutes
                             logger.warning(
-                                "Rate limited (429) for sitemap %s. Waiting %d seconds. "
-                                "Attempt %d/%d",
+                                "Rate limited (429) for sitemap %s. Waiting %d seconds. " "Attempt %d/%d",
                                 sitemap_url,
                                 wait_time,
                                 attempt + 1,
@@ -751,8 +690,7 @@ class HousingWireScraper(BaseScraper):
                         # Exponential backoff for 429: 30s, 60s, 120s
                         wait_time = min(30 * (2**attempt), 300)  # Cap at 5 minutes
                         logger.warning(
-                            "Rate limited (429) for sitemap %s. Waiting %d seconds. "
-                            "Attempt %d/%d",
+                            "Rate limited (429) for sitemap %s. Waiting %d seconds. " "Attempt %d/%d",
                             sitemap_url,
                             wait_time,
                             attempt + 1,
@@ -789,9 +727,7 @@ class HousingWireScraper(BaseScraper):
                         )
                         return []
             except requests.RequestException as e:
-                logger.warning(
-                    "Attempt %d failed for sitemap %s: %s", attempt + 1, sitemap_url, e
-                )
+                logger.warning("Attempt %d failed for sitemap %s: %s", attempt + 1, sitemap_url, e)
                 if attempt < max_retries - 1:
                     wait_time = (attempt + 1) * 5
                     time.sleep(wait_time)
@@ -829,9 +765,7 @@ class HousingWireScraper(BaseScraper):
                     error=str(e),
                 )
             except (ValueError, AttributeError, KeyError, TypeError) as e:
-                logger.error(
-                    "Error parsing/scraping %s: %s", url, str(e), exc_info=True
-                )
+                logger.error("Error parsing/scraping %s: %s", url, str(e), exc_info=True)
                 return ScraperResult(
                     url=url,
                     success=False,
@@ -840,9 +774,7 @@ class HousingWireScraper(BaseScraper):
             except Exception as e:  # pylint: disable=broad-exception-caught
                 # Catch-all for unexpected errors
                 # (e.g., BeautifulSoup parsing issues, memory errors)
-                logger.error(
-                    "Unexpected error scraping %s: %s", url, str(e), exc_info=True
-                )
+                logger.error("Unexpected error scraping %s: %s", url, str(e), exc_info=True)
                 return ScraperResult(
                     url=url,
                     success=False,
@@ -858,11 +790,7 @@ class HousingWireScraper(BaseScraper):
             # Primary: h1 in header section
             # Fallback: meta title, JSON-LD, og:title
             title = ""
-            title_elem = (
-                soup.select_one("header h1")
-                or soup.find("h1", class_="entry-title")
-                or soup.find("h1")
-            )
+            title_elem = soup.select_one("header h1") or soup.find("h1", class_="entry-title") or soup.find("h1")
             if title_elem and isinstance(title_elem, Tag):
                 title = title_elem.get_text(strip=True)
 
@@ -883,18 +811,11 @@ class HousingWireScraper(BaseScraper):
                     )
                     if json_ld and isinstance(json_ld, Tag) and json_ld.string:
                         try:
-                            json_str = (
-                                json_ld.string
-                                if isinstance(json_ld.string, str)
-                                else str(json_ld.string)
-                            )
+                            json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
                             data = json.loads(json_str)
                             if isinstance(data, dict) and "@graph" in data:
                                 for item in data["@graph"]:
-                                    if (
-                                        item.get("@type") == "Article"
-                                        and "headline" in item
-                                    ):
+                                    if item.get("@type") == "Article" and "headline" in item:
                                         headline = item["headline"]
                                         if isinstance(headline, str):
                                             title = headline
@@ -912,23 +833,14 @@ class HousingWireScraper(BaseScraper):
             publication_date = None
 
             # Try JSON-LD first (most reliable)
-            json_ld = soup.find(
-                "script", type="application/ld+json", class_="yoast-schema-graph"
-            )
+            json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
             if json_ld and isinstance(json_ld, Tag) and json_ld.string:
                 try:
-                    json_str = (
-                        json_ld.string
-                        if isinstance(json_ld.string, str)
-                        else str(json_ld.string)
-                    )
+                    json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
                     data = json.loads(json_str)
                     if isinstance(data, dict) and "@graph" in data:
                         for item in data["@graph"]:
-                            if (
-                                item.get("@type") == "Article"
-                                and "datePublished" in item
-                            ):
+                            if item.get("@type") == "Article" and "datePublished" in item:
                                 date_val = item["datePublished"]
                                 if isinstance(date_val, str):
                                     try:
@@ -997,16 +909,10 @@ class HousingWireScraper(BaseScraper):
 
             # Fallback to JSON-LD
             if not author_name:
-                json_ld = soup.find(
-                    "script", type="application/ld+json", class_="yoast-schema-graph"
-                )
+                json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
                 if json_ld and isinstance(json_ld, Tag) and json_ld.string:
                     try:
-                        json_str = (
-                            json_ld.string
-                            if isinstance(json_ld.string, str)
-                            else str(json_ld.string)
-                        )
+                        json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
                         data = json.loads(json_str)
                         if isinstance(data, dict) and "@graph" in data:
                             for item in data["@graph"]:
@@ -1051,17 +957,13 @@ class HousingWireScraper(BaseScraper):
                         if parent:
                             bio_text = parent.get_text(strip=True)
                             # Extract bio (text before "see full bio" link)
-                            bio_match = re.search(
-                                r"(.+?)(?:see full bio|$)", bio_text, re.DOTALL
-                            )
+                            bio_match = re.search(r"(.+?)(?:see full bio|$)", bio_text, re.DOTALL)
                             if bio_match:
                                 author_bio = bio_match.group(1).strip()
 
                 # Method 3: Look for bio in mobile view
                 if not author_bio:
-                    mobile_bio = soup.select_one(
-                        ".flex.md\\:hidden .flex-col span.mr-2"
-                    )
+                    mobile_bio = soup.select_one(".flex.md\\:hidden .flex-col span.mr-2")
                     if mobile_bio and isinstance(mobile_bio, Tag):
                         author_bio = mobile_bio.get_text(strip=True)
 
@@ -1071,9 +973,7 @@ class HousingWireScraper(BaseScraper):
             author_img = (
                 soup.select_one(".md\\:w-\\[300px\\] .w-10.h-10.rounded-full img")
                 or soup.select_one("aside .w-10.h-10.rounded-full img")
-                or soup.select_one(
-                    ".flex.items-center.mb-4 .w-10.h-10.rounded-full img"
-                )
+                or soup.select_one(".flex.items-center.mb-4 .w-10.h-10.rounded-full img")
                 or soup.select_one("header .w-10.h-10.rounded-full img")
             )
             if author_img and isinstance(author_img, Tag):
@@ -1085,16 +985,10 @@ class HousingWireScraper(BaseScraper):
 
             # Fallback: Look for author image in JSON-LD
             if not author_image_url:
-                json_ld = soup.find(
-                    "script", type="application/ld+json", class_="yoast-schema-graph"
-                )
+                json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
                 if json_ld and isinstance(json_ld, Tag) and json_ld.string:
                     try:
-                        json_str = (
-                            json_ld.string
-                            if isinstance(json_ld.string, str)
-                            else str(json_ld.string)
-                        )
+                        json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
                         data = json.loads(json_str)
                         if isinstance(data, dict) and "@graph" in data:
                             for item in data["@graph"]:
@@ -1124,23 +1018,14 @@ class HousingWireScraper(BaseScraper):
 
             # Method 1: JSON-LD articleSection (MOST RELIABLE - check first)
             # If found, use it and skip all other methods
-            json_ld = soup.find(
-                "script", type="application/ld+json", class_="yoast-schema-graph"
-            )
+            json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
             if json_ld and isinstance(json_ld, Tag) and json_ld.string:
                 try:
-                    json_str = (
-                        json_ld.string
-                        if isinstance(json_ld.string, str)
-                        else str(json_ld.string)
-                    )
+                    json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
                     data = json.loads(json_str)
                     if isinstance(data, dict) and "@graph" in data:
                         for item in data["@graph"]:
-                            if (
-                                item.get("@type") == "Article"
-                                and "articleSection" in item
-                            ):
+                            if item.get("@type") == "Article" and "articleSection" in item:
                                 sections = item["articleSection"]
                                 if isinstance(sections, list):
                                     for section in sections:
@@ -1151,10 +1036,7 @@ class HousingWireScraper(BaseScraper):
                                             and section not in skip_categories
                                         ):
                                             categories.append(section)
-                                elif (
-                                    isinstance(sections, str)
-                                    and sections not in skip_categories
-                                ):
+                                elif isinstance(sections, str) and sections not in skip_categories:
                                     if sections not in categories:
                                         categories.append(sections)
                                 break  # Found Article, no need to continue
@@ -1171,20 +1053,14 @@ class HousingWireScraper(BaseScraper):
                         # Can be comma-separated: "Housing Market, Mortgage Rates, Real Estate"
                         for section in section_content.split(","):
                             section = section.strip()
-                            if (
-                                section
-                                and section not in categories
-                                and section not in skip_categories
-                            ):
+                            if section and section not in categories and section not in skip_categories:
                                 categories.append(section)
 
             # Method 3: Breadcrumb navigation (check third)
             # If found and JSON-LD/Meta didn't find anything, use it and skip other methods
             breadcrumb_categories = []
             if not categories:
-                breadcrumb_container = soup.select_one(
-                    "header .flex.flex-row.items-center.font-acumin.gap-2"
-                )
+                breadcrumb_container = soup.select_one("header .flex.flex-row.items-center.font-acumin.gap-2")
                 if breadcrumb_container:
                     breadcrumb_links = breadcrumb_container.find_all("a")
                     for link in breadcrumb_links:
@@ -1194,9 +1070,7 @@ class HousingWireScraper(BaseScraper):
                             if isinstance(href, str) and "/category/" in href:
                                 # Extract category from URL path
                                 # e.g., "/category/the-builders-daily/tbd-policy/" -> "tbd-policy"
-                                path_parts = (
-                                    href.split("/category/")[-1].rstrip("/").split("/")
-                                )
+                                path_parts = href.split("/category/")[-1].rstrip("/").split("/")
                                 if path_parts:
                                     # Last part is usually the most specific category
                                     cat_name = path_parts[-1]
@@ -1212,11 +1086,7 @@ class HousingWireScraper(BaseScraper):
                                         and cat_name not in skip_categories
                                     ):
                                         breadcrumb_categories.append(cat_name)
-                            elif (
-                                isinstance(text, str)
-                                and text
-                                and text not in skip_categories
-                            ):
+                            elif isinstance(text, str) and text and text not in skip_categories:
                                 # Direct category text in breadcrumb
                                 if text not in breadcrumb_categories:
                                     breadcrumb_categories.append(text)
@@ -1238,27 +1108,17 @@ class HousingWireScraper(BaseScraper):
                         header_cat_name: Optional[str] = None
 
                         # Prefer text over URL extraction (text is the actual display name)
-                        if (
-                            isinstance(text, str)
-                            and text
-                            and text not in skip_categories
-                        ):
+                        if isinstance(text, str) and text and text not in skip_categories:
                             header_cat_name = text
                         elif isinstance(href, str) and "/category/" in href:
                             # Fallback to URL extraction if no text
-                            path_parts = (
-                                href.split("/category/")[-1].rstrip("/").split("/")
-                            )
+                            path_parts = href.split("/category/")[-1].rstrip("/").split("/")
                             if path_parts:
                                 header_cat_name = path_parts[-1]
-                                if header_cat_name and header_cat_name.startswith(
-                                    "tbd-"
-                                ):
+                                if header_cat_name and header_cat_name.startswith("tbd-"):
                                     header_cat_name = header_cat_name[4:].title()
                                 elif header_cat_name:
-                                    header_cat_name = header_cat_name.replace(
-                                        "-", " "
-                                    ).title()
+                                    header_cat_name = header_cat_name.replace("-", " ").title()
 
                         if (
                             header_cat_name
@@ -1274,11 +1134,7 @@ class HousingWireScraper(BaseScraper):
                 # Method 5: Extract from body/article class attributes (fallback for old articles)
                 # Look for classes like "category-contributors", "category-mortgage", etc.
                 body_categories = []
-                body_elem = (
-                    soup.find("body")
-                    or soup.find("article")
-                    or soup.find("div", class_=re.compile("post-"))
-                )
+                body_elem = soup.find("body") or soup.find("article") or soup.find("div", class_=re.compile("post-"))
                 if body_elem and isinstance(body_elem, Tag):
                     # Get all classes from body/article element
                     all_classes = body_elem.get("class", [])
@@ -1286,23 +1142,13 @@ class HousingWireScraper(BaseScraper):
                         all_classes = [all_classes] if all_classes else []
 
                     for class_name in all_classes:
-                        if isinstance(class_name, str) and class_name.startswith(
-                            "category-"
-                        ):
+                        if isinstance(class_name, str) and class_name.startswith("category-"):
                             # Extract category name from class (e.g., "category-mortgage" -> "Mortgage")
-                            cat_name = (
-                                class_name.replace("category-", "")
-                                .replace("-", " ")
-                                .title()
-                            )
+                            cat_name = class_name.replace("category-", "").replace("-", " ").title()
                             # Handle special prefixes
                             if cat_name.startswith("Tbd "):
                                 cat_name = cat_name[4:]  # Remove "Tbd " prefix
-                            if (
-                                cat_name
-                                and cat_name not in body_categories
-                                and cat_name not in skip_categories
-                            ):
+                            if cat_name and cat_name not in body_categories and cat_name not in skip_categories:
                                 body_categories.append(cat_name)
 
                 if body_categories:
@@ -1316,11 +1162,7 @@ class HousingWireScraper(BaseScraper):
                     cat_index = path_parts.index("category")
                     if cat_index + 1 < len(path_parts):
                         cat_name = path_parts[cat_index + 1]
-                        if (
-                            cat_name
-                            and cat_name not in categories
-                            and cat_name not in skip_categories
-                        ):
+                        if cat_name and cat_name not in categories and cat_name not in skip_categories:
                             # Format category name
                             cat_name = cat_name.replace("-", " ").title()
                             categories.append(cat_name)
@@ -1349,18 +1191,14 @@ class HousingWireScraper(BaseScraper):
                     if next_p and isinstance(next_p, Tag):
                         summary_text = next_p.get_text(strip=True)
                         # Remove "AI Summary" suffix if present
-                        summary_text = re.sub(
-                            r"\s*AI Summary\s*$", "", summary_text, flags=re.I
-                        )
+                        summary_text = re.sub(r"\s*AI Summary\s*$", "", summary_text, flags=re.I)
                         if summary_text:
                             article_summary = summary_text
                 else:
                     # Direct p tag found
                     summary_text = summary_section.get_text(strip=True)
                     # Remove "AI Summary" suffix if present
-                    summary_text = re.sub(
-                        r"\s*AI Summary\s*$", "", summary_text, flags=re.I
-                    )
+                    summary_text = re.sub(r"\s*AI Summary\s*$", "", summary_text, flags=re.I)
                     if summary_text:
                         article_summary = summary_text
 
@@ -1431,9 +1269,7 @@ class HousingWireScraper(BaseScraper):
                     if full_text:
                         # Split by double newlines to create paragraphs
                         content_paragraphs = [
-                            p.strip()
-                            for p in full_text.split("\n\n")
-                            if p.strip() and len(p.strip()) > 10
+                            p.strip() for p in full_text.split("\n\n") if p.strip() and len(p.strip()) > 10
                         ]
 
                 # Join paragraphs
@@ -1488,34 +1324,17 @@ class HousingWireScraper(BaseScraper):
 
             # Method 2: JSON-LD keywords
             if not tags:
-                json_ld = soup.find(
-                    "script", type="application/ld+json", class_="yoast-schema-graph"
-                )
+                json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
                 if json_ld and isinstance(json_ld, Tag) and json_ld.string:
                     try:
-                        json_str = (
-                            json_ld.string
-                            if isinstance(json_ld.string, str)
-                            else str(json_ld.string)
-                        )
+                        json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
                         data = json.loads(json_str)
                         if isinstance(data, dict) and "@graph" in data:
                             for item in data["@graph"]:
-                                if (
-                                    item.get("@type") == "Article"
-                                    and "keywords" in item
-                                ):
+                                if item.get("@type") == "Article" and "keywords" in item:
                                     keywords = item["keywords"]
                                     if isinstance(keywords, list):
-                                        tags.extend(
-                                            [
-                                                k
-                                                for k in keywords
-                                                if isinstance(k, str)
-                                                and k
-                                                and k not in tags
-                                            ]
-                                        )
+                                        tags.extend([k for k in keywords if isinstance(k, str) and k and k not in tags])
                                     elif isinstance(keywords, str):
                                         # Comma-separated keywords
                                         for keyword in keywords.split(","):
@@ -1573,9 +1392,7 @@ class HousingWireScraper(BaseScraper):
                 success=True,
             )
         except (ValueError, AttributeError, KeyError, TypeError) as e:
-            logger.error(
-                "Error extracting data from %s: %s", url, str(e), exc_info=True
-            )
+            logger.error("Error extracting data from %s: %s", url, str(e), exc_info=True)
             return ScraperResult(
                 url=url,
                 success=False,
@@ -1602,9 +1419,7 @@ class HousingWireScraper(BaseScraper):
         results = []
         total = len(urls)
 
-        logger.info(
-            f"Starting to scrape batch of {total} URLs (delay: {delay}s between requests)"
-        )
+        logger.info(f"Starting to scrape batch of {total} URLs (delay: {delay}s between requests)")
 
         for idx, url in enumerate(urls, 1):
             logger.debug(f"Scraping URL {idx}/{total}: {url[:80]}...")
@@ -1614,13 +1429,9 @@ class HousingWireScraper(BaseScraper):
                 if result.success:
                     logger.debug(f"✓ Successfully scraped URL {idx}/{total}")
                 else:
-                    logger.warning(
-                        f"✗ Failed to scrape URL {idx}/{total}: {result.error}"
-                    )
+                    logger.warning(f"✗ Failed to scrape URL {idx}/{total}: {result.error}")
             except Exception as e:
-                logger.error(
-                    f"✗ Exception scraping URL {idx}/{total}: {e}", exc_info=True
-                )
+                logger.error(f"✗ Exception scraping URL {idx}/{total}: {e}", exc_info=True)
                 results.append(ScraperResult(url=url, success=False, error=str(e)))
 
             # Sleep between requests (except for last one)
@@ -1629,7 +1440,5 @@ class HousingWireScraper(BaseScraper):
 
         success_count = len([r for r in results if r.success])
         failed_count = len([r for r in results if not r.success])
-        logger.info(
-            f"Batch scraping completed: {success_count} succeeded, {failed_count} failed out of {total}"
-        )
+        logger.info(f"Batch scraping completed: {success_count} succeeded, {failed_count} failed out of {total}")
         return results

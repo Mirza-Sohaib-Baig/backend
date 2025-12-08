@@ -3,16 +3,17 @@ Scraped data endpoints
 """
 
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
-from sqlalchemy.orm import Session
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc
+from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_active_user
-from app.models.user import User
 from app.models.scraped_data import ScrapedData
 from app.models.scraping_job import ScrapingJob
-from app.schemas.scraped_data import ScrapedDataResponse, ScrapedDataList
+from app.models.user import User
+from app.schemas.scraped_data import ScrapedDataList, ScrapedDataResponse
 
 router = APIRouter()
 
@@ -27,11 +28,7 @@ def get_scraped_data(
     db: Session = Depends(get_db),
 ):
     """Get scraped data"""
-    query = (
-        db.query(ScrapedData)
-        .join(ScrapingJob)
-        .filter(ScrapingJob.user_id == current_user.id)
-    )
+    query = db.query(ScrapedData).join(ScrapingJob).filter(ScrapingJob.user_id == current_user.id)
 
     if job_id:
         query = query.filter(ScrapedData.job_id == job_id)
@@ -39,12 +36,7 @@ def get_scraped_data(
         query = query.filter(ScrapedData.category == category)
 
     total = query.count()
-    items = (
-        query.order_by(desc(ScrapedData.scraped_at))
-        .offset((page - 1) * size)
-        .limit(size)
-        .all()
-    )
+    items = query.order_by(desc(ScrapedData.scraped_at)).offset((page - 1) * size).limit(size).all()
     pages = (total + size - 1) // size
 
     return {
@@ -104,4 +96,3 @@ def delete_scraped_data(
     db.delete(item)
     db.commit()
     return None
-

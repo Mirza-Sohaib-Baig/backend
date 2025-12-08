@@ -2,7 +2,7 @@
 Scraped data model for storing scraped content
 """
 
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, JSON, Index
+from sqlalchemy import JSON, Column, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
@@ -39,4 +39,3 @@ class ScrapedData(Base):
         Index("idx_scraped_data_url_job", "url", "job_id"),
         Index("idx_scraped_data_scraped_at", "scraped_at"),
     )
-

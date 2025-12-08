@@ -275,10 +275,3 @@ GET /api/v1/scrape/jobs?page=1&size=10
 2. Verify scraper configuration
 3. Check network connectivity
 4. Verify scraper-specific requirements (auth, etc.)
-
-
-
-
-
-
-

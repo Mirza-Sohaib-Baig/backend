@@ -2,12 +2,13 @@
 Scraper factory for creating scraper instances
 """
 
-from typing import Dict, Any, Optional, Type
+from typing import Any, Dict, Optional, Type
+
+from app.models.scraping_job import ScraperType
 from app.scrapers.base import BaseScraper
-from app.scrapers.reggora import ReggoraScraper
 from app.scrapers.fannie_mae import FannieMaeScraper
 from app.scrapers.housingwire import HousingWireScraper
-from app.models.scraping_job import ScraperType
+from app.scrapers.reggora import ReggoraScraper
 
 
 class ScraperFactory:
@@ -20,9 +21,7 @@ class ScraperFactory:
     }
 
     @classmethod
-    def create_scraper(
-        cls, scraper_type: ScraperType, config: Optional[Dict[str, Any]] = None
-    ) -> BaseScraper:
+    def create_scraper(cls, scraper_type: ScraperType, config: Optional[Dict[str, Any]] = None) -> BaseScraper:
         """Create a scraper instance"""
         scraper_class: Optional[Type[BaseScraper]] = cls._scrapers.get(scraper_type)
         if not scraper_class:

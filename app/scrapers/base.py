@@ -3,14 +3,15 @@ Base scraper interface
 """
 
 from abc import ABC, abstractmethod
-from typing import List, Dict, Any, Optional
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any, Dict, List, Optional
 
 
 @dataclass
 class ScraperResult:
     """Scraper result data structure"""
+
     url: str
     title: Optional[str] = None
     content: Optional[str] = None
@@ -33,6 +34,7 @@ class BaseScraper(ABC):
         self.delay = self.config.get("delay", 1.0)
         # Use SCRAPER_TIMEOUT from settings if not specified in config
         from app.core.config import settings
+
         self.timeout = self.config.get("timeout", settings.SCRAPER_TIMEOUT)
 
     @abstractmethod
@@ -66,7 +68,10 @@ class BaseScraper(ABC):
         return all_urls
 
     def update_cursor_state(
-        self, current_url: str, position: int, additional_data: Optional[Dict[str, Any]] = None
+        self,
+        current_url: str,
+        position: int,
+        additional_data: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Update cursor state for resume functionality"""
         return {
@@ -74,4 +79,3 @@ class BaseScraper(ABC):
             "last_position": position,
             "additional_data": additional_data or {},
         }
-

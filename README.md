@@ -391,10 +391,23 @@ alembic downgrade -1
 
 ### Code Style
 
+We use **Black** for formatting and **isort** for import sorting. Pre-commit hooks are configured to run these automatically on commit.
+
+**Setup pre-commit hooks:**
 ```bash
-black app/
-isort app/
+python scripts/setup_pre_commit.py
 ```
+
+**Manual formatting:**
+```bash
+black app/ scripts/ alembic/
+isort app/ scripts/ alembic/
+```
+
+**Configuration:**
+- Formatting settings: `pyproject.toml`
+- Pre-commit hooks: `.pre-commit-config.yaml`
+- Line length: 120 characters
 
 For development setup, see [Development Guide](docs/development/DEVELOPMENT.md).
 

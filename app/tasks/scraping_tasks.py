@@ -2,22 +2,24 @@
 RQ job functions for scraping tasks
 """
 
-from typing import Dict, Any, Optional
+import logging
+import time
+from functools import wraps
+from typing import Any, Dict, Optional
+
 from rq import Retry
 from rq.job import Job
-from functools import wraps
-import time
-import logging
 
-from app.services.scraper_service import ScraperService
 from app.core.database import SessionLocal
 from app.core.logging_config import get_logger
+from app.services.scraper_service import ScraperService
 
 logger = get_logger(__name__)
 
 
 def monitor_job(func):
     """Decorator to monitor job execution"""
+
     @wraps(func)
     def wrapper(*args, **kwargs):
         start_time = time.time()
@@ -29,6 +31,7 @@ def monitor_job(func):
         except Exception as e:
             logger.error(f"Job {func.__name__} failed: {e}")
             raise
+
     return wrapper
 
 
@@ -36,11 +39,11 @@ def monitor_job(func):
 def run_scraping_job(job_id: int, user_id: int) -> Dict[str, Any]:
     """
     Run a scraping job as an RQ job
-    
+
     Args:
         job_id: The scraping job ID
         user_id: The user ID who owns the job
-    
+
     Returns:
         Dictionary with task run information
     """
@@ -73,16 +76,3 @@ def scrape_housingwire(job_id: int, user_id: int) -> Dict[str, Any]:
 def scrape_reggora(job_id: int, user_id: int) -> Dict[str, Any]:
     """Scrape Reggora as an RQ job"""
     return run_scraping_job(job_id, user_id)
-
-
-
-
-
-
-
-
-
-
-
-
-

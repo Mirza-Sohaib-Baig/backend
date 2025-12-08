@@ -142,25 +142,43 @@ mypy app/
 
 ### Pre-commit Hooks
 
-Create `.pre-commit-config.yaml`:
+Pre-commit hooks are configured in `.pre-commit-config.yaml` and will automatically run formatting and linting checks before each commit.
 
-```yaml
-repos:
-  - repo: https://github.com/psf/black
-    rev: 23.3.0
-    hooks:
-      - id: black
-  - repo: https://github.com/pycqa/isort
-    rev: 5.12.0
-    hooks:
-      - id: isort
-```
+**Setup pre-commit hooks:**
 
-Install pre-commit:
 ```bash
-pip install pre-commit
+# Option 1: Use the setup script (recommended)
+python scripts/setup_pre_commit.py
+
+# Option 2: Manual setup
+pip install -r requirements.txt
 pre-commit install
 ```
+
+**What runs on commit:**
+- **Black**: Code formatting
+- **isort**: Import sorting
+- **Pylint**: Code linting (with relaxed rules)
+- **File checks**: Trailing whitespace, end-of-file fixes, YAML/JSON validation, etc.
+
+**Manual execution:**
+```bash
+# Run on all files
+pre-commit run --all-files
+
+# Run on staged files only (default on commit)
+pre-commit run
+
+# Run specific hook
+pre-commit run black --all-files
+pre-commit run isort --all-files
+pre-commit run pylint --all-files
+```
+
+**Configuration:**
+- Formatting settings are in `pyproject.toml`
+- Pre-commit hooks are configured in `.pre-commit-config.yaml`
+- Line length is set to 120 characters
 
 ## Testing
 
@@ -446,10 +464,3 @@ export PYTHONPATH="${PYTHONPATH}:$(pwd)"
 - [Alembic Documentation](https://alembic.sqlalchemy.org/)
 - [Pydantic Documentation](https://docs.pydantic.dev/)
 - [RQ Documentation](https://python-rq.org/)
-
-
-
-
-
-
-

@@ -6,10 +6,11 @@ Create Date: 2025-01-15 00:00:00.000000
 
 """
 
-from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 from sqlalchemy import inspect
+from sqlalchemy.dialects import postgresql
+
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "003_user_permission_exceptions"
@@ -50,27 +51,21 @@ def upgrade() -> None:
                 server_default=sa.text("now()"),
                 nullable=True,
             ),
-            sa.ForeignKeyConstraint(
-                ["permission_id"], ["permissions.id"], ondelete="CASCADE"
-            ),
+            sa.ForeignKeyConstraint(["permission_id"], ["permissions.id"], ondelete="CASCADE"),
             sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
             sa.PrimaryKeyConstraint("user_id", "permission_id"),
         )
 
     # Create indexes for user_permission_grant if they don't exist
     if table_exists("user_permission_grant"):
-        if not index_exists(
-            "user_permission_grant", "ix_user_permission_grant_user_id"
-        ):
+        if not index_exists("user_permission_grant", "ix_user_permission_grant_user_id"):
             op.create_index(
                 op.f("ix_user_permission_grant_user_id"),
                 "user_permission_grant",
                 ["user_id"],
                 unique=False,
             )
-        if not index_exists(
-            "user_permission_grant", "ix_user_permission_grant_permission_id"
-        ):
+        if not index_exists("user_permission_grant", "ix_user_permission_grant_permission_id"):
             op.create_index(
                 op.f("ix_user_permission_grant_permission_id"),
                 "user_permission_grant",
@@ -91,27 +86,21 @@ def upgrade() -> None:
                 nullable=True,
             ),
             sa.Column("reason", sa.Text(), nullable=True),
-            sa.ForeignKeyConstraint(
-                ["permission_id"], ["permissions.id"], ondelete="CASCADE"
-            ),
+            sa.ForeignKeyConstraint(["permission_id"], ["permissions.id"], ondelete="CASCADE"),
             sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
             sa.PrimaryKeyConstraint("user_id", "permission_id"),
         )
 
     # Create indexes for user_permission_denial if they don't exist
     if table_exists("user_permission_denial"):
-        if not index_exists(
-            "user_permission_denial", "ix_user_permission_denial_user_id"
-        ):
+        if not index_exists("user_permission_denial", "ix_user_permission_denial_user_id"):
             op.create_index(
                 op.f("ix_user_permission_denial_user_id"),
                 "user_permission_denial",
                 ["user_id"],
                 unique=False,
             )
-        if not index_exists(
-            "user_permission_denial", "ix_user_permission_denial_permission_id"
-        ):
+        if not index_exists("user_permission_denial", "ix_user_permission_denial_permission_id"):
             op.create_index(
                 op.f("ix_user_permission_denial_permission_id"),
                 "user_permission_denial",
@@ -123,9 +112,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Drop indexes and tables only if they exist
     if table_exists("user_permission_denial"):
-        if index_exists(
-            "user_permission_denial", "ix_user_permission_denial_permission_id"
-        ):
+        if index_exists("user_permission_denial", "ix_user_permission_denial_permission_id"):
             op.drop_index(
                 op.f("ix_user_permission_denial_permission_id"),
                 table_name="user_permission_denial",
@@ -138,9 +125,7 @@ def downgrade() -> None:
         op.drop_table("user_permission_denial")
 
     if table_exists("user_permission_grant"):
-        if index_exists(
-            "user_permission_grant", "ix_user_permission_grant_permission_id"
-        ):
+        if index_exists("user_permission_grant", "ix_user_permission_grant_permission_id"):
             op.drop_index(
                 op.f("ix_user_permission_grant_permission_id"),
                 table_name="user_permission_grant",

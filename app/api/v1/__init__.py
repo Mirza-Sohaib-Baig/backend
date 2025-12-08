@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import auth, scrapers, data, permissions
+from app.api.v1 import auth, data, permissions, scrapers
 
 api_router = APIRouter()
 

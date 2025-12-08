@@ -78,14 +78,3 @@ trap cleanup INT TERM
 
 # Wait for all background processes
 wait
-
-
-
-
-
-
-
-
-
-
-

@@ -896,8 +896,3 @@ When the server is running, access interactive API documentation:
 - **ReDoc**: http://localhost:8000/redoc
 
 These provide interactive documentation where you can test endpoints directly.
-
-
-
-
-

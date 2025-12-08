@@ -2,14 +2,17 @@
 Scraping job schemas
 """
 
-from typing import Optional, Dict, Any
-from pydantic import BaseModel, Field
 from datetime import datetime
-from app.models.scraping_job import JobStatus, ScraperType, ScheduleType
+from typing import Any, Dict, Optional
+
+from pydantic import BaseModel, Field
+
+from app.models.scraping_job import JobStatus, ScheduleType, ScraperType
 
 
 class ScrapingJobCreate(BaseModel):
     """Scraping job creation schema"""
+
     name: str = Field(..., min_length=1, max_length=255)
     description: Optional[str] = None
     scraper_type: ScraperType
@@ -20,6 +23,7 @@ class ScrapingJobCreate(BaseModel):
 
 class ScrapingJobUpdate(BaseModel):
     """Scraping job update schema"""
+
     name: Optional[str] = Field(None, min_length=1, max_length=255)
     description: Optional[str] = None
     status: Optional[JobStatus] = None
@@ -31,6 +35,7 @@ class ScrapingJobUpdate(BaseModel):
 
 class ScrapingJobResponse(BaseModel):
     """Scraping job response schema"""
+
     id: int
     name: str
     description: Optional[str]
@@ -52,9 +57,9 @@ class ScrapingJobResponse(BaseModel):
 
 class ScrapingJobList(BaseModel):
     """Scraping job list response schema"""
+
     items: list[ScrapingJobResponse]
     total: int
     page: int
     size: int
     pages: int
-

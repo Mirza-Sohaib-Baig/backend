@@ -2,7 +2,7 @@
 Permission and Role models for RBAC
 """
 
-from sqlalchemy import Column, Integer, String, Text, DateTime, Table, ForeignKey, Boolean
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Table, Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
@@ -13,7 +13,12 @@ role_permission = Table(
     "role_permission",
     Base.metadata,
     Column("role_id", Integer, ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
-    Column("permission_id", Integer, ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "permission_id",
+        Integer,
+        ForeignKey("permissions.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
 )
 
 # Association table for User-Role many-to-many relationship
@@ -29,7 +34,12 @@ user_permission_grant = Table(
     "user_permission_grant",
     Base.metadata,
     Column("user_id", Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
-    Column("permission_id", Integer, ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "permission_id",
+        Integer,
+        ForeignKey("permissions.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
     Column("granted_at", DateTime(timezone=True), server_default=func.now()),
 )
 
@@ -38,7 +48,12 @@ user_permission_denial = Table(
     "user_permission_denial",
     Base.metadata,
     Column("user_id", Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
-    Column("permission_id", Integer, ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "permission_id",
+        Integer,
+        ForeignKey("permissions.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
     Column("denied_at", DateTime(timezone=True), server_default=func.now()),
     Column("reason", Text, nullable=True),  # Optional: why was this denied?
 )
@@ -84,4 +99,3 @@ class Role(Base):
 
     def __repr__(self):
         return f"<Role(name='{self.name}')>"
-

@@ -5,11 +5,12 @@ This module provides utilities for checking permissions and managing access cont
 """
 
 from typing import List, Set
+
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.models.user import User
 from app.core.permissions import Permission as PermissionEnum
+from app.models.user import User
 
 
 def get_user_permissions(user: User, db: Session) -> Set[str]:
@@ -45,9 +46,7 @@ def get_user_permissions(user: User, db: Session) -> Set[str]:
     # 3. Remove user-specific denials (permissions explicitly denied)
     # These override role permissions - even if a role grants it, denial takes precedence
     if hasattr(user, "denied_permissions") and user.denied_permissions:
-        denied_permission_names = {
-            permission.name for permission in user.denied_permissions
-        }
+        denied_permission_names = {permission.name for permission in user.denied_permissions}
         permissions = permissions - denied_permission_names
 
     # Legacy: If user has no roles but has the old role field, check it
@@ -57,9 +56,7 @@ def get_user_permissions(user: User, db: Session) -> Set[str]:
         if user.role == "admin":
             # Still apply denials even for legacy admin
             if hasattr(user, "denied_permissions") and user.denied_permissions:
-                denied_permission_names = {
-                    permission.name for permission in user.denied_permissions
-                }
+                denied_permission_names = {permission.name for permission in user.denied_permissions}
                 all_perms = {perm.value for perm in PermissionEnum}
                 return all_perms - denied_permission_names
             return {perm.value for perm in PermissionEnum}
@@ -83,9 +80,7 @@ def user_has_permission(user: User, permission: PermissionEnum, db: Session) -> 
     return permission.value in user_permissions
 
 
-def user_has_any_permission(
-    user: User, permissions: List[PermissionEnum], db: Session
-) -> bool:
+def user_has_any_permission(user: User, permissions: List[PermissionEnum], db: Session) -> bool:
     """
     Check if a user has any of the specified permissions
 
@@ -101,9 +96,7 @@ def user_has_any_permission(
     return any(perm.value in user_permissions for perm in permissions)
 
 
-def user_has_all_permissions(
-    user: User, permissions: List[PermissionEnum], db: Session
-) -> bool:
+def user_has_all_permissions(user: User, permissions: List[PermissionEnum], db: Session) -> bool:
     """
     Check if a user has all of the specified permissions
 
@@ -138,9 +131,7 @@ def check_permission(user: User, permission: PermissionEnum, db: Session) -> Non
         )
 
 
-def check_any_permission(
-    user: User, permissions: List[PermissionEnum], db: Session
-) -> None:
+def check_any_permission(user: User, permissions: List[PermissionEnum], db: Session) -> None:
     """
     Check if a user has any of the specified permissions, raise HTTPException if not
 
@@ -160,9 +151,7 @@ def check_any_permission(
         )
 
 
-def check_all_permissions(
-    user: User, permissions: List[PermissionEnum], db: Session
-) -> None:
+def check_all_permissions(user: User, permissions: List[PermissionEnum], db: Session) -> None:
     """
     Check if a user has all of the specified permissions, raise HTTPException if not
 

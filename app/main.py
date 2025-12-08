@@ -6,16 +6,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.core.config import settings
-from app.core.database import engine, Base
-from app.core.logging_config import setup_logging, get_logger
 from app.api.v1 import api_router
-from app.scheduler.scheduler import start_scheduler, shutdown_scheduler
+from app.core.config import settings
+from app.core.database import Base, engine
+from app.core.logging_config import get_logger, setup_logging
+from app.scheduler.scheduler import shutdown_scheduler, start_scheduler
 
 # Setup logging
 setup_logging(log_level="DEBUG" if settings.DEBUG else "INFO")
 logger = get_logger(__name__)
-
 
 
 app = FastAPI(
@@ -81,4 +80,3 @@ if __name__ == "__main__":
         port=settings.PORT,
         reload=settings.DEBUG,
     )
-

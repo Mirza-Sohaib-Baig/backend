@@ -215,4 +215,3 @@ htmlcov/
 # Local configuration overrides
 config.local.py
 settings.local.py
-

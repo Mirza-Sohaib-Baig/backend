@@ -78,23 +78,23 @@ logger = get_logger(__name__)
 
 class ExampleScraper(BaseScraper):
     """Example scraper implementation"""
-    
+
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         super().__init__(config)
         self.base_url = "https://example.com"
         self.sitemap_url = f"{self.base_url}/sitemap.xml"
-    
+
     def get_name(self) -> str:
         return "example"
-    
+
     def scrape_url(self, url: str) -> ScraperResult:
         """Scrape a single URL"""
         try:
             response = requests.get(url, timeout=self.timeout)
             response.raise_for_status()
-            
+
             soup = BeautifulSoup(response.content, 'html.parser')
-            
+
             # Extract data
             title = self._extract_title(soup)
             content = self._extract_content(soup)
@@ -103,7 +103,7 @@ class ExampleScraper(BaseScraper):
             publication_date = self._extract_date(soup)
             category = self._extract_category(soup)
             tags = self._extract_tags(soup)
-            
+
             return ScraperResult(
                 url=url,
                 title=title,
@@ -122,7 +122,7 @@ class ExampleScraper(BaseScraper):
                 success=False,
                 error=str(e)
             )
-    
+
     def scrape_batch(self, urls: List[str]) -> List[ScraperResult]:
         """Scrape multiple URLs"""
         results = []
@@ -132,30 +132,30 @@ class ExampleScraper(BaseScraper):
             # Add delay between requests
             time.sleep(self.delay)
         return results
-    
+
     def get_initial_urls(self) -> List[str]:
         """Get URLs from sitemap"""
         try:
             response = requests.get(self.sitemap_url, timeout=self.timeout)
             response.raise_for_status()
-            
+
             soup = BeautifulSoup(response.content, 'xml')
             urls = [loc.text for loc in soup.find_all('loc')]
-            
+
             return urls
         except Exception as e:
             logger.error(f"Error fetching sitemap: {e}")
             return []
-    
+
     # Helper methods
     def _extract_title(self, soup: BeautifulSoup) -> Optional[str]:
         # Implementation
         pass
-    
+
     def _extract_content(self, soup: BeautifulSoup) -> Optional[str]:
         # Implementation
         pass
-    
+
     # ... other helper methods
 ```
 
@@ -196,7 +196,7 @@ Create scraper-specific models in `app/models/scraper_specific.py`:
 class ExampleArticle(Base):
     """Example scraper articles table"""
     __tablename__ = 'example_articles'
-    
+
     id = Column(Integer, primary_key=True, index=True)
     url = Column(String(1000), unique=True, nullable=False, index=True)
     title = Column(String(500))
@@ -308,11 +308,11 @@ def _extract_content(self, soup: BeautifulSoup) -> Optional[str]:
     content = soup.find('div', class_='content')
     if not content:
         return None
-    
+
     text = content.get_text(strip=True)
     if len(text) < 50:  # Minimum content length
         return None
-    
+
     return text
 ```
 
@@ -338,13 +338,13 @@ Extract additional metadata:
 ```python
 def scrape_url(self, url: str) -> ScraperResult:
     # ... extract basic fields
-    
+
     metadata = {
         "images": self._extract_images(soup),
         "links": self._extract_links(soup),
         "word_count": len(content.split()) if content else 0,
     }
-    
+
     return ScraperResult(
         url=url,
         # ... other fields
@@ -361,11 +361,11 @@ def resume_from_cursor(self, cursor_state: Dict[str, Any]) -> List[str]:
     """Resume from last position"""
     all_urls = self.get_initial_urls()
     last_url = cursor_state.get("last_url")
-    
+
     if last_url and last_url in all_urls:
         last_index = all_urls.index(last_url)
         return all_urls[last_index + 1:]
-    
+
     return all_urls
 ```
 
@@ -381,7 +381,7 @@ class AuthenticatedScraper(BaseScraper):
         super().__init__(config)
         self.session = requests.Session()
         self._authenticate()
-    
+
     def _authenticate(self):
         """Authenticate with the website"""
         login_url = "https://example.com/login"
@@ -407,7 +407,7 @@ class AsyncScraper(BaseScraper):
                 content = await response.text()
                 # Process content
                 return ScraperResult(...)
-    
+
     def scrape_batch(self, urls: List[str]) -> List[ScraperResult]:
         loop = asyncio.get_event_loop()
         tasks = [self.scrape_url_async(url) for url in urls]
@@ -421,7 +421,7 @@ For scrapers that download files:
 ```python
 def scrape_url(self, url: str) -> ScraperResult:
     response = requests.get(url, stream=True)
-    
+
     if response.headers.get('content-type', '').startswith('application/'):
         # Download file
         file_path = self._download_file(url, response)
@@ -431,7 +431,7 @@ def scrape_url(self, url: str) -> ScraperResult:
             "is_binary": True
         }
         return ScraperResult(url=url, metadata=metadata, success=True)
-    
+
     # Regular HTML scraping
     # ...
 ```
@@ -492,10 +492,3 @@ See existing scrapers for complete examples:
 - `app/scrapers/reggora.py` - Standard HTTP scraper
 - `app/scrapers/fannie_mae.py` - Async scraper with file downloads
 - `app/scrapers/housingwire.py` - Authenticated scraper with enhanced metadata
-
-
-
-
-
-
-

@@ -2,14 +2,16 @@
 Permission and Role schemas
 """
 
-from typing import Optional, List
-from pydantic import BaseModel
 from datetime import datetime
+from typing import List, Optional
+
+from pydantic import BaseModel
 
 
 # Permission Schemas
 class PermissionBase(BaseModel):
     """Base permission schema"""
+
     name: str
     description: Optional[str] = None
     resource: str
@@ -18,11 +20,13 @@ class PermissionBase(BaseModel):
 
 class PermissionCreate(PermissionBase):
     """Permission creation schema"""
+
     pass
 
 
 class PermissionResponse(PermissionBase):
     """Permission response schema"""
+
     id: int
     created_at: datetime
 
@@ -33,6 +37,7 @@ class PermissionResponse(PermissionBase):
 # Role Schemas
 class RoleBase(BaseModel):
     """Base role schema"""
+
     name: str
     description: Optional[str] = None
     is_system: bool = False
@@ -41,11 +46,13 @@ class RoleBase(BaseModel):
 
 class RoleCreate(RoleBase):
     """Role creation schema"""
+
     permission_ids: Optional[List[int]] = []
 
 
 class RoleUpdate(BaseModel):
     """Role update schema"""
+
     name: Optional[str] = None
     description: Optional[str] = None
     is_active: Optional[bool] = None
@@ -54,6 +61,7 @@ class RoleUpdate(BaseModel):
 
 class RoleResponse(RoleBase):
     """Role response schema"""
+
     id: int
     permissions: List[PermissionResponse] = []
     created_at: datetime
@@ -65,12 +73,14 @@ class RoleResponse(RoleBase):
 
 class RoleList(BaseModel):
     """Role list response schema"""
+
     items: List[RoleResponse]
     total: int
 
 
 class PermissionList(BaseModel):
     """Permission list response schema"""
+
     items: List[PermissionResponse]
     total: int
 
@@ -78,11 +88,13 @@ class PermissionList(BaseModel):
 # User Role Assignment
 class UserRoleAssign(BaseModel):
     """User role assignment schema"""
+
     role_ids: List[int]
 
 
 class UserRoleResponse(BaseModel):
     """User with roles response schema"""
+
     user_id: int
     roles: List[RoleResponse]
 
@@ -93,6 +105,7 @@ class UserRoleResponse(BaseModel):
 # User Permission Management Schemas
 class UserPermissionGrantResponse(BaseModel):
     """Response schema for permission grant operation"""
+
     user_id: int
     permission_id: int
     permission_name: str
@@ -101,6 +114,7 @@ class UserPermissionGrantResponse(BaseModel):
 
 class UserPermissionDenialResponse(BaseModel):
     """Response schema for permission denial operation"""
+
     user_id: int
     permission_id: int
     permission_name: str
@@ -110,6 +124,7 @@ class UserPermissionDenialResponse(BaseModel):
 
 class UserPermissionRevokeResponse(BaseModel):
     """Response schema for permission revoke operation"""
+
     user_id: int
     permission_id: int
     permission_name: str
@@ -118,6 +133,7 @@ class UserPermissionRevokeResponse(BaseModel):
 
 class UserPermissionsResponse(BaseModel):
     """User permissions response schema"""
+
     user_id: int
     roles: List[RoleResponse]
     granted_permissions: List[PermissionResponse] = []
@@ -130,4 +146,5 @@ class UserPermissionsResponse(BaseModel):
 
 class PermissionDenialRequest(BaseModel):
     """Request schema for denying a permission"""
+
     reason: Optional[str] = None
