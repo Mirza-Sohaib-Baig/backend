@@ -4,7 +4,6 @@ Creates database, runs migrations, and optionally initializes permissions and su
 Uses DATABASE_URL from environment variables
 """
 
-import os
 import sys
 import subprocess
 from pathlib import Path
