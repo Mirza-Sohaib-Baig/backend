@@ -207,6 +207,10 @@ Comprehensive documentation is available in the `docs/` directory:
 - **[Job Scheduling](docs/features/JOB_SCHEDULING.md)** - Scheduling system details
 - **[Scraper Details](docs/features/SCRAPERS.md)** - Individual scraper documentation
 
+### Frontend Integration
+- **[RBAC Frontend Integration](docs/frontend/RBAC_INTEGRATION.md)** - Complete guide for integrating RBAC with frontend
+- **[Permission Quick Reference](docs/frontend/PERMISSION_QUICK_REFERENCE.md)** - Quick reference for all permissions
+
 ### Troubleshooting
 - **[Troubleshooting Guide](docs/troubleshooting/TROUBLESHOOTING.md)** - Common issues and solutions
 - **[Logging Guide](docs/troubleshooting/LOGGING.md)** - Understanding log files

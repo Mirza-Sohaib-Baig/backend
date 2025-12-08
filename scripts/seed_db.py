@@ -19,20 +19,19 @@ setup_logging()
 def main():
     """Main seeder function"""
     import argparse
-    
+
     parser = argparse.ArgumentParser(description="Seed database with initial data")
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Force run seeders even if data already exists"
+        help="Force run seeders even if data already exists",
     )
-    
+
     args = parser.parse_args()
-    
+
     success = run_all_seeders(force=args.force)
     sys.exit(0 if success else 1)
 
 
 if __name__ == "__main__":
     main()
-

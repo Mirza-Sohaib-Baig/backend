@@ -36,3 +36,5 @@ class RoleSeeder(BaseSeeder):
             logger.error(f"Error seeding roles: {e}", exc_info=True)
             return False
 
+
+

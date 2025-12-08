@@ -53,3 +53,5 @@ class BaseSeeder(ABC):
             logger.error(f"✗ {self.get_name()} failed: {e}", exc_info=True)
             return False
 
+
+

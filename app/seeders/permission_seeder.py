@@ -31,3 +31,5 @@ class PermissionSeeder(BaseSeeder):
             logger.error(f"Error seeding permissions: {e}", exc_info=True)
             return False
 
+
+
