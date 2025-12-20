@@ -6,7 +6,21 @@ Each scraper maintains its own complete set of tables - NO unified scraped_data 
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DECIMAL, JSON, Boolean, Column, Date, DateTime, ForeignKey, Index, Integer, String, Table, Text
+from sqlalchemy import (
+    DECIMAL,
+    JSON,
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
@@ -573,6 +587,7 @@ class HousingWireArticle(Base):
     author_link = Column(String(500), nullable=True)  # URL to author page
     author_bio = Column(Text, nullable=True)  # Author biography
     author_image_url = Column(String(1000), nullable=True)  # URL to author profile image
+    featured_image_url = Column(String(1000), nullable=True)  # URL to featured/header image
     primary_category = Column(String(100), nullable=True, index=True)  # Primary category
     secondary_categories = Column(JSON, nullable=True)  # Array of secondary categories
     article_metadata = Column(
@@ -581,6 +596,9 @@ class HousingWireArticle(Base):
 
     # Relationships
     tags = relationship("HousingWireTag", secondary=housingwire_article_tags, back_populates="articles")
+    classifications = relationship(
+        "HousingWireArticleClassification", back_populates="article", cascade="all, delete-orphan"
+    )
 
     __table_args__ = (
         Index("idx_housingwire_articles_category", "category"),
@@ -628,3 +646,76 @@ class HousingWireSitemapUrl(Base):
     discovered_at = Column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (Index("idx_housingwire_sitemap_urls_page_url", "page_url"),)
+
+
+class HousingWireKeywordMapping(Base):
+    """Keyword-to-category mappings for classification"""
+
+    __tablename__ = "housingwire_keyword_mappings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    main_category = Column(String(200), nullable=False, index=True)
+    subcategory = Column(String(200), nullable=False, index=True)
+    subcategory_variants = Column(String(500), nullable=True)  # comma-separated variants
+    keyword_phrase = Column(String(500), nullable=False, index=True)  # the keyword/phrase to match
+    priority = Column(String(20), nullable=False)  # High, Medium, Low
+    relevance = Column(String(50), nullable=False)  # Mandatory, Direct, Integration, etc.
+    match_type = Column(String(20), nullable=False, index=True)  # PHRASE, TERM, ACRONYM
+    polarity = Column(String(20), nullable=False)  # Include, Exclude
+    base_weight = Column(DECIMAL(5, 2), nullable=False)  # calculated from priority
+    modifier = Column(DECIMAL(5, 2), nullable=False)  # from relevance
+    multiplier = Column(DECIMAL(5, 2), nullable=False)  # from match type
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        Index("idx_keyword_mappings_main_category", "main_category"),
+        Index("idx_keyword_mappings_subcategory", "subcategory"),
+        Index("idx_keyword_mappings_keyword_phrase", "keyword_phrase"),
+        Index("idx_keyword_mappings_match_type", "match_type"),
+    )
+
+
+class HousingWireClassificationConfig(Base):
+    """Scoring configuration for classification algorithm"""
+
+    __tablename__ = "housingwire_classification_config"
+
+    id = Column(Integer, primary_key=True, index=True)
+    config_type = Column(String(50), nullable=False)  # 'priority', 'relevance', 'match_type'
+    config_key = Column(String(100), nullable=False)  # e.g., 'High', 'Direct', 'PHRASE'
+    base_weight = Column(DECIMAL(5, 2), nullable=True)  # for priority
+    modifier = Column(DECIMAL(5, 2), nullable=True)  # for relevance
+    multiplier = Column(DECIMAL(5, 2), nullable=True)  # for match type
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (UniqueConstraint("config_type", "config_key", name="uq_classification_config_type_key"),)
+
+
+class HousingWireArticleClassification(Base):
+    """Classification results for HousingWire articles"""
+
+    __tablename__ = "housingwire_article_classifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    article_id = Column(Integer, ForeignKey("housingwire_articles.id", ondelete="CASCADE"), nullable=False, index=True)
+    main_category = Column(String(200), nullable=False, index=True)
+    subcategory = Column(String(200), nullable=False, index=True)
+    confidence_score = Column(DECIMAL(5, 2), nullable=False, index=True)  # aggregated score
+    keyword_matches = Column(JSON, nullable=True)  # array of matched keywords with individual scores
+    classification_method = Column(
+        String(50), nullable=False, default="weighted_algorithm"
+    )  # 'weighted_algorithm', 'manual', etc.
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    # Relationships
+    article = relationship("HousingWireArticle", back_populates="classifications")
+
+    __table_args__ = (
+        Index("idx_article_classifications_article_id", "article_id"),
+        Index("idx_article_classifications_main_category", "main_category"),
+        Index("idx_article_classifications_subcategory", "subcategory"),
+        Index("idx_article_classifications_confidence_score", "confidence_score"),
+    )

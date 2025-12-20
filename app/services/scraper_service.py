@@ -272,6 +272,7 @@ class ScraperService:
         author_link = metadata.get("author_link")
         author_bio = metadata.get("author_bio")
         author_image_url = metadata.get("author_image_url")
+        featured_image_url = metadata.get("featured_image_url")
         primary_category = metadata.get("primary_category")
         secondary_categories = metadata.get("secondary_categories")
 
@@ -299,6 +300,8 @@ class ScraperService:
                 existing.author_bio = author_bio  # type: ignore[assignment]
             if author_image_url:
                 existing.author_image_url = author_image_url  # type: ignore[assignment]
+            if featured_image_url:
+                existing.featured_image_url = featured_image_url  # type: ignore[assignment]
             if primary_category:
                 existing.primary_category = primary_category  # type: ignore[assignment]
             if secondary_categories:
@@ -326,6 +329,7 @@ class ScraperService:
                 author_link=author_link,
                 author_bio=author_bio,
                 author_image_url=author_image_url,
+                featured_image_url=featured_image_url,
                 primary_category=primary_category,
                 secondary_categories=secondary_categories,
                 article_metadata=metadata,
@@ -348,6 +352,18 @@ class ScraperService:
                 # Associate tag with article (many-to-many)
                 if tag not in article.tags:
                     article.tags.append(tag)
+
+        # Classify article using weighted algorithm
+        try:
+            from app.services.housingwire_classification_service import HousingWireClassificationService
+
+            classifier = HousingWireClassificationService()
+            classifications = classifier.classify_article(article, db)
+            if classifications:
+                logger.debug(f"Classified article {article.id} into {len(classifications)} categories")
+        except Exception as e:
+            # Log error but don't fail article save
+            logger.warning(f"Failed to classify article {article.id}: {e}", exc_info=True)
 
         return article.id
 

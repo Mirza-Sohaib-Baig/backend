@@ -59,7 +59,6 @@ backend/
 │   │   ├── permission.py # RBAC models (Role, Permission)
 │   │   ├── scraping_job.py # Job scheduling models
 │   │   ├── scraping_task_run.py # Task execution tracking
-│   │   ├── scraped_data.py # Legacy unified data model
 │   │   ├── scraper_cursor_state.py # Resume state management
 │   │   └── scraper_specific.py # Scraper-specific models
 │   ├── schemas/         # Pydantic request/response schemas
@@ -236,11 +235,11 @@ Comprehensive documentation is available in the `docs/` directory:
 - `DELETE /api/v1/scrape/jobs/{job_id}` - Delete job
 - `GET /api/v1/scrape/logs` - Get scraping logs
 
-### Data Endpoints
+### HousingWire Endpoints
 
-- `GET /api/v1/data` - List scraped data (paginated)
-- `GET /api/v1/data/{id}` - Get specific data item
-- `DELETE /api/v1/data/{id}` - Delete data item
+- `GET /api/v1/housingwire` - List HousingWire articles (with search, pagination, and filtering)
+- `GET /api/v1/housingwire/{id}` - Get specific HousingWire article
+- `DELETE /api/v1/housingwire/{id}` - Delete HousingWire article (requires `DATA_DELETE` permission)
 
 ### Permissions & Roles Endpoints
 

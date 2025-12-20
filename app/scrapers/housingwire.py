@@ -1002,6 +1002,67 @@ class HousingWireScraper(BaseScraper):
                     except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
                         pass
 
+            # ===== FEATURED IMAGE EXTRACTION =====
+            featured_image_url = None
+
+            # Method 1: og:image meta tag (most reliable)
+            og_image = soup.find("meta", property="og:image")
+            if og_image and isinstance(og_image, Tag):
+                img_url = og_image.get("content", "")
+                if isinstance(img_url, str) and img_url:
+                    featured_image_url = img_url.strip()
+                    # Remove query parameters to get clean URL
+                    if "?" in featured_image_url:
+                        featured_image_url = featured_image_url.split("?")[0]
+
+            # Method 2: Image in header section (the main featured image)
+            if not featured_image_url:
+                header_img = soup.select_one("header img")
+                if header_img and isinstance(header_img, Tag):
+                    img_src = header_img.get("src", "")
+                    if isinstance(img_src, str) and img_src:
+                        featured_image_url = img_src
+                        # Remove query parameters
+                        if "?" in featured_image_url:
+                            featured_image_url = featured_image_url.split("?")[0]
+                        # Make absolute URL if relative
+                        if not featured_image_url.startswith("http"):
+                            featured_image_url = f"{self.base_url}{featured_image_url}"
+
+            # Method 3: JSON-LD thumbnailUrl or image
+            if not featured_image_url:
+                json_ld = soup.find("script", type="application/ld+json", class_="yoast-schema-graph")
+                if json_ld and isinstance(json_ld, Tag) and json_ld.string:
+                    try:
+                        json_str = json_ld.string if isinstance(json_ld.string, str) else str(json_ld.string)
+                        data = json.loads(json_str)
+                        if isinstance(data, dict) and "@graph" in data:
+                            for item in data["@graph"]:
+                                # Check for Article with image
+                                if item.get("@type") == "Article":
+                                    # Try thumbnailUrl first
+                                    if "thumbnailUrl" in item:
+                                        thumb_url = item["thumbnailUrl"]
+                                        if isinstance(thumb_url, str) and thumb_url:
+                                            featured_image_url = thumb_url
+                                            break
+                                    # Then try image
+                                    if not featured_image_url and "image" in item:
+                                        img_data = item["image"]
+                                        if isinstance(img_data, dict) and "url" in img_data:
+                                            featured_image_url = img_data["url"]
+                                        elif isinstance(img_data, str):
+                                            featured_image_url = img_data
+                                        break
+                                # Check for ImageObject
+                                if item.get("@type") == "ImageObject" and "url" in item:
+                                    img_url = item["url"]
+                                    if isinstance(img_url, str) and img_url:
+                                        featured_image_url = img_url
+                                        break
+                    except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+                        pass
+
             # Use author_name as the main author field
             author = author_name
 
@@ -1372,6 +1433,7 @@ class HousingWireScraper(BaseScraper):
                 "author_bio": author_bio,
                 "author_role": author_role,
                 "author_image_url": author_image_url,
+                "featured_image_url": featured_image_url,
                 "primary_category": primary_category,
                 "secondary_categories": secondary_categories,
                 "all_categories": categories,

@@ -1,7 +1,6 @@
 """Database models"""
 
 from app.models.permission import Permission, Role
-from app.models.scraped_data import ScrapedData
 from app.models.scraper_cursor_state import ScraperCursorState
 
 # Import scraper-specific models
@@ -39,7 +38,6 @@ __all__ = [
     "User",
     "ScrapingJob",
     "ScrapingTaskRun",
-    "ScrapedData",
     "ScraperCursorState",
     "Permission",
     "Role",

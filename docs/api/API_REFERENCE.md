@@ -406,19 +406,23 @@ Get scraping task run logs.
 }
 ```
 
-## Data Endpoints
+## HousingWire Endpoints
 
-### List Scraped Data
+### List HousingWire Articles
 
-Get scraped data items.
+Get HousingWire articles with search, pagination, and filtering.
 
-**Endpoint:** `GET /api/v1/data`
+**Endpoint:** `GET /api/v1/housingwire`
 
 **Authentication:** Required
 
 **Query Parameters:**
-- `job_id` (int, optional): Filter by job ID
-- `category` (string, optional): Filter by category
+- `search` (string, optional): Search in title, content, author, and summary
+- `primary_category` (string, optional): Filter by primary category
+- `secondary_category` (string, optional): Filter by secondary category (checks if category exists in secondary_categories JSON array)
+- `author` (string, optional): Filter by author name (partial match)
+- `published_from` (string, optional): Filter articles published from this date (YYYY-MM-DD)
+- `published_to` (string, optional): Filter articles published to this date (YYYY-MM-DD)
 - `page` (int, default: 1): Page number
 - `size` (int, default: 10, max: 100): Items per page
 
@@ -428,17 +432,23 @@ Get scraped data items.
   "items": [
     {
       "id": 1,
-      "job_id": 1,
       "url": "https://example.com/article",
       "title": "Article Title",
-      "content": "Article content...",
-      "excerpt": "Article excerpt...",
       "author": "Author Name",
-      "publication_date": "2024-01-01T00:00:00Z",
+      "published_date": "2024-01-01",
       "category": "News",
+      "content": "Article content...",
+      "summary": "Article summary...",
+      "primary_category": "News",
+      "secondary_categories": ["Technology", "Business"],
+      "author_link": "https://example.com/author",
+      "author_bio": "Author biography...",
+      "author_image_url": "https://example.com/author.jpg",
+      "article_metadata": {...},
       "tags": ["tag1", "tag2"],
-      "scraper_type": "housingwire",
-      "scraped_at": "2024-01-02T02:00:00Z"
+      "scraped_at": "2024-01-02T02:00:00Z",
+      "updated_at": "2024-01-02T02:00:00Z",
+      "is_active": true
     }
   ],
   "total": 100,
@@ -448,11 +458,11 @@ Get scraped data items.
 }
 ```
 
-### Get Scraped Data Item
+### Get HousingWire Article
 
-Get a specific scraped data item.
+Get a specific HousingWire article by ID.
 
-**Endpoint:** `GET /api/v1/data/{data_id}`
+**Endpoint:** `GET /api/v1/housingwire/{article_id}`
 
 **Authentication:** Required
 
@@ -460,30 +470,42 @@ Get a specific scraped data item.
 ```json
 {
   "id": 1,
-  "job_id": 1,
   "url": "https://example.com/article",
   "title": "Article Title",
-  "content": "Article content...",
-  "excerpt": "Article excerpt...",
   "author": "Author Name",
-  "publication_date": "2024-01-01T00:00:00Z",
+  "published_date": "2024-01-01",
   "category": "News",
+  "content": "Article content...",
+  "summary": "Article summary...",
+  "primary_category": "News",
+  "secondary_categories": ["Technology", "Business"],
+  "author_link": "https://example.com/author",
+  "author_bio": "Author biography...",
+  "author_image_url": "https://example.com/author.jpg",
+  "article_metadata": {...},
   "tags": ["tag1", "tag2"],
-  "item_metadata": {...},
-  "scraper_type": "housingwire",
-  "scraped_at": "2024-01-02T02:00:00Z"
+  "scraped_at": "2024-01-02T02:00:00Z",
+  "updated_at": "2024-01-02T02:00:00Z",
+  "is_active": true
 }
 ```
 
-### Delete Scraped Data
+### Delete HousingWire Article
 
-Delete a scraped data item.
+Delete a HousingWire article by ID. Requires `DATA_DELETE` permission.
 
-**Endpoint:** `DELETE /api/v1/data/{data_id}`
+**Endpoint:** `DELETE /api/v1/housingwire/{article_id}`
 
-**Authentication:** Required
+**Authentication:** Required (Permission: `data:delete`)
+
+**Path Parameters:**
+- `article_id` (int): The ID of the article to delete
 
 **Response:** `204 No Content`
+
+**Error Responses:**
+- `404 Not Found`: Article not found
+- `403 Forbidden`: User does not have `DATA_DELETE` permission
 
 ## Permissions & Roles Endpoints
 

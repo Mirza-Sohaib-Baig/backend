@@ -10,6 +10,7 @@ from app.core.database import SessionLocal
 from app.core.logging_config import get_logger, setup_logging
 from app.seeders.base_seeder import BaseSeeder
 from app.seeders.database_seeder import DatabaseSeeder
+from app.seeders.housingwire_keyword_mappings_seeder import HousingWireKeywordMappingsSeeder
 from app.seeders.permission_seeder import PermissionSeeder
 from app.seeders.role_seeder import RoleSeeder
 from app.seeders.roles_and_users_seeder import RolesAndUsersSeeder
@@ -25,6 +26,7 @@ SEEDER_REGISTRY: Dict[str, Type[BaseSeeder]] = {
     "RoleSeeder": RoleSeeder,
     "RolesAndUsersSeeder": RolesAndUsersSeeder,
     "ScheduledJobsSeeder": ScheduledJobsSeeder,
+    "HousingWireKeywordMappingsSeeder": HousingWireKeywordMappingsSeeder,
 }
 
 
@@ -38,9 +40,19 @@ def resolve_dependencies(seeders: List[BaseSeeder]) -> List[BaseSeeder]:
     Returns:
         List of seeders in dependency order
     """
-    seeder_map = {seeder.get_name(): seeder for seeder in seeders}
+    # Create maps for both display names and registry keys
+    seeder_map_by_name = {seeder.get_name(): seeder for seeder in seeders}
+    # Also create a map by registry key for dependency resolution
+    seeder_map_by_key: Dict[str, BaseSeeder] = {}
+    for seeder in seeders:
+        # Find the registry key for this seeder
+        for key, seeder_class in SEEDER_REGISTRY.items():
+            if isinstance(seeder, seeder_class):
+                seeder_map_by_key[key] = seeder
+                break
+
     resolved = []
-    visited = set()
+    visited: set = set()
 
     def visit(seeder: BaseSeeder):
         """Visit a seeder and its dependencies"""
@@ -50,10 +62,19 @@ def resolve_dependencies(seeders: List[BaseSeeder]) -> List[BaseSeeder]:
 
         # Visit dependencies first
         for dep_name in seeder.get_dependencies():
-            if dep_name in seeder_map:
-                visit(seeder_map[dep_name])
+            # Try registry key first, then display name
+            dep_seeder = None
+            if dep_name in seeder_map_by_key:
+                dep_seeder = seeder_map_by_key[dep_name]
+            elif dep_name in seeder_map_by_name:
+                dep_seeder = seeder_map_by_name[dep_name]
+
+            if dep_seeder:
+                visit(dep_seeder)
             else:
-                logger.warning(f"  ⚠ Dependency '{dep_name}' not found for {seeder_name}")
+                # Only warn if dependency was actually requested but not found
+                # (dependencies are auto-included, so this shouldn't happen often)
+                logger.debug(f"  Dependency '{dep_name}' not found for {seeder_name} (may be auto-included)")
 
         visited.add(seeder_name)
         resolved.append(seeder)
@@ -63,6 +84,39 @@ def resolve_dependencies(seeders: List[BaseSeeder]) -> List[BaseSeeder]:
         visit(seeder)
 
     return resolved
+
+
+def _collect_dependencies(seeder_name: str, include_set: set, visited: set):
+    """
+    Recursively collect all dependencies for a seeder
+
+    Args:
+        seeder_name: Name of seeder to collect dependencies for
+        include_set: Set to add seeder names to
+        visited: Set of already visited seeders to avoid cycles
+    """
+    if seeder_name in visited or seeder_name not in SEEDER_REGISTRY:
+        return
+
+    visited.add(seeder_name)
+    include_set.add(seeder_name)
+
+    # Create temporary instance to get dependencies
+    try:
+        seeder_class = SEEDER_REGISTRY[seeder_name]
+        # Create a dummy instance just to call get_dependencies
+        # We'll use a mock db session - this is just for dependency resolution
+        from unittest.mock import MagicMock
+
+        temp_seeder = seeder_class(db=MagicMock())
+        deps = temp_seeder.get_dependencies()
+
+        # Recursively collect dependencies
+        for dep_name in deps:
+            _collect_dependencies(dep_name, include_set, visited)
+    except Exception:
+        # If we can't create the seeder, just add it to the set
+        include_set.add(seeder_name)
 
 
 def get_all_seeders(
@@ -83,6 +137,14 @@ def get_all_seeders(
     Returns:
         List of seeder instances
     """
+    # If include is specified, automatically add dependencies
+    if include:
+        include_set = set(include)
+        visited = set()
+        for seeder_name in list(include_set):  # Iterate over copy to allow modification
+            _collect_dependencies(seeder_name, include_set, visited)
+        include = list(include_set)
+
     seeders = []
 
     for seeder_name, seeder_class in SEEDER_REGISTRY.items():
@@ -109,6 +171,11 @@ def get_all_seeders(
                     db=db,
                     run_immediately=kwargs.get("run_immediately", False),
                     admin_user=kwargs.get("admin_user"),
+                )
+            elif seeder_name == "HousingWireKeywordMappingsSeeder":
+                seeder = seeder_class(
+                    db=db,
+                    excel_file_path=kwargs.get("excel_file_path"),
                 )
             else:
                 seeder = seeder_class(db=db)
