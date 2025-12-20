@@ -5,8 +5,8 @@ Logging configuration for the application
 import logging
 import logging.handlers
 import os
-import sys
 import shutil
+import sys
 import time
 from pathlib import Path
 from typing import Optional
@@ -14,6 +14,7 @@ from typing import Optional
 try:
     import colorama
     from colorama import Fore, Style, init
+
     init(autoreset=True)
     COLORAMA_AVAILABLE = True
 except ImportError:
@@ -23,15 +24,15 @@ except ImportError:
 class WindowsCompatibleTimedRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
     """
     Windows-compatible TimedRotatingFileHandler that handles file locking issues.
-    
+
     On Windows, file rotation can fail if the file is locked by another process.
     This handler closes the file stream before rotation and uses shutil.move()
     with retry logic to handle file locking gracefully.
     """
-    
+
     # Class variable to track last rotation warning time per file
     _last_warning_time = {}
-    
+
     def doRollover(self):
         """
         Do a rollover, as described in __init__.doc.
@@ -40,7 +41,7 @@ class WindowsCompatibleTimedRotatingFileHandler(logging.handlers.TimedRotatingFi
         if self.stream:
             self.stream.close()
             self.stream = None
-        
+
         # Get the time that this sequence started at and make it a TimeTuple
         currentTime = int(time.time())
         dstNow = time.localtime(currentTime)[-1]
@@ -56,14 +57,14 @@ class WindowsCompatibleTimedRotatingFileHandler(logging.handlers.TimedRotatingFi
                 else:
                     addend = -3600
                 timeTuple = time.localtime(t + addend)
-        
+
         dfn = self.rotation_filename(self.baseFilename + "." + time.strftime(self.suffix, timeTuple))
-        
+
         if os.path.exists(self.baseFilename):
             # Try to rotate the file with retry logic for Windows
             max_retries = 5
             retry_delay = 0.1
-            
+
             for attempt in range(max_retries):
                 try:
                     # Use shutil.move instead of os.rename for better Windows compatibility
@@ -80,7 +81,7 @@ class WindowsCompatibleTimedRotatingFileHandler(logging.handlers.TimedRotatingFi
                         # This prevents the entire logging system from breaking
                         current_time = time.time()
                         last_warning = self._last_warning_time.get(self.baseFilename, 0)
-                        
+
                         # Only log warning if it's been more than 1 hour since last warning for this file
                         if current_time - last_warning > 3600:
                             self._last_warning_time[self.baseFilename] = current_time
@@ -97,7 +98,7 @@ class WindowsCompatibleTimedRotatingFileHandler(logging.handlers.TimedRotatingFi
                             except Exception:
                                 # Silently ignore if logging fails - rotation failure is non-critical
                                 pass
-        
+
         if self.backupCount > 0:
             for s in self.getFilesToDelete():
                 try:
@@ -105,15 +106,15 @@ class WindowsCompatibleTimedRotatingFileHandler(logging.handlers.TimedRotatingFi
                 except (OSError, PermissionError):
                     # Silently ignore deletion errors
                     pass
-        
+
         if not self.delay:
             self.stream = self._open()
-        
+
         newRolloverAt = self.computeRollover(currentTime)
         while newRolloverAt <= currentTime:
             newRolloverAt = newRolloverAt + self.interval
         # If DST changes and midnight or weekly rollover, adjust for this.
-        if (self.when == 'MIDNIGHT' or self.when.startswith('W')) and not self.utc:
+        if (self.when == "MIDNIGHT" or self.when.startswith("W")) and not self.utc:
             dstAtRollover = time.localtime(newRolloverAt)[-1]
             dstNow = time.localtime(currentTime)[-1]
             if dstNow != dstAtRollover:
@@ -133,7 +134,7 @@ def setup_logging(
 ) -> None:
     """
     Setup logging configuration with file rotation
-    
+
     Args:
         log_dir: Directory to store log files
         log_level: Logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
@@ -143,57 +144,57 @@ def setup_logging(
     # Create logs directory if it doesn't exist
     log_path = Path(log_dir)
     log_path.mkdir(parents=True, exist_ok=True)
-    
+
     # Convert log level string to logging constant
     numeric_level = getattr(logging, log_level.upper(), logging.INFO)
-    
+
     # Create formatter for file handlers (no colors)
     file_formatter = logging.Formatter(
-        fmt='%(asctime)s - %(name)s - %(levelname)s - %(funcName)s:%(lineno)d - %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S'
+        fmt="%(asctime)s - %(name)s - %(levelname)s - %(funcName)s:%(lineno)d - %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
     )
-    
+
     # Create colored formatter for console
     class ColoredFormatter(logging.Formatter):
         """Colored formatter for console output"""
-        
+
         COLORS = {
-            'DEBUG': Fore.CYAN,
-            'INFO': Fore.GREEN,
-            'WARNING': Fore.YELLOW,
-            'ERROR': Fore.RED,
-            'CRITICAL': Fore.RED + Style.BRIGHT,
+            "DEBUG": Fore.CYAN,
+            "INFO": Fore.GREEN,
+            "WARNING": Fore.YELLOW,
+            "ERROR": Fore.RED,
+            "CRITICAL": Fore.RED + Style.BRIGHT,
         }
-        
+
         def format(self, record):
             if COLORAMA_AVAILABLE and sys.stdout.isatty():
                 # Add color to levelname
                 levelname = record.levelname
-                color = self.COLORS.get(levelname, '')
+                color = self.COLORS.get(levelname, "")
                 record.levelname = f"{color}{levelname}{Style.RESET_ALL}"
                 # Add color to name (module)
                 record.name = f"{Fore.BLUE}{record.name}{Style.RESET_ALL}"
-            
+
             return super().format(record)
-    
+
     console_formatter = ColoredFormatter(
-        fmt='%(asctime)s - %(name)s - %(levelname)s - %(funcName)s:%(lineno)d - %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S'
+        fmt="%(asctime)s - %(name)s - %(levelname)s - %(funcName)s:%(lineno)d - %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
     )
-    
+
     # Root logger configuration
     root_logger = logging.getLogger()
     root_logger.setLevel(numeric_level)
-    
+
     # Remove existing handlers to avoid duplicates
     root_logger.handlers.clear()
-    
+
     # Console handler with colored output
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setLevel(numeric_level)
     console_handler.setFormatter(console_formatter)
     root_logger.addHandler(console_handler)
-    
+
     # File handler for general app logs with rotation
     app_log_file = log_path / "app.log"
     app_handler = WindowsCompatibleTimedRotatingFileHandler(
@@ -201,12 +202,12 @@ def setup_logging(
         when=log_rotation,
         interval=1,
         backupCount=backup_count,
-        encoding='utf-8'
+        encoding="utf-8",
     )
     app_handler.setLevel(numeric_level)
     app_handler.setFormatter(file_formatter)
     root_logger.addHandler(app_handler)
-    
+
     # File handler for error logs only
     error_log_file = log_path / "error.log"
     error_handler = WindowsCompatibleTimedRotatingFileHandler(
@@ -214,12 +215,12 @@ def setup_logging(
         when=log_rotation,
         interval=1,
         backupCount=backup_count,
-        encoding='utf-8'
+        encoding="utf-8",
     )
     error_handler.setLevel(logging.ERROR)
     error_handler.setFormatter(file_formatter)
     root_logger.addHandler(error_handler)
-    
+
     # Individual scraper-specific loggers (no unified scraper.log to avoid confusion)
     scrapers = ["housingwire", "fannie_mae", "reggora"]
     for scraper_name in scrapers:
@@ -232,14 +233,14 @@ def setup_logging(
             when=log_rotation,
             interval=1,
             backupCount=backup_count,
-            encoding='utf-8'
+            encoding="utf-8",
         )
         scraper_specific_handler.setLevel(numeric_level)
         scraper_specific_handler.setFormatter(file_formatter)
         scraper_specific_logger.addHandler(scraper_specific_handler)
         scraper_specific_logger.setLevel(numeric_level)
         scraper_specific_logger.propagate = False  # Don't propagate - each scraper has its own log file
-    
+
     # API-specific logger
     api_logger = logging.getLogger("app.api")
     # Clear existing handlers to avoid duplicates if setup_logging is called multiple times
@@ -250,14 +251,14 @@ def setup_logging(
         when=log_rotation,
         interval=1,
         backupCount=backup_count,
-        encoding='utf-8'
+        encoding="utf-8",
     )
     api_handler.setLevel(numeric_level)
     api_handler.setFormatter(file_formatter)
     api_logger.addHandler(api_handler)
     api_logger.setLevel(numeric_level)
     api_logger.propagate = False
-    
+
     # Log the configuration
     logger = logging.getLogger(__name__)
     logger.info(f"Logging configured. Logs directory: {log_path.absolute()}")
@@ -268,13 +269,11 @@ def setup_logging(
 def get_logger(name: str) -> logging.Logger:
     """
     Get a logger instance for the given name
-    
+
     Args:
         name: Logger name (typically __name__)
-        
+
     Returns:
         Logger instance
     """
     return logging.getLogger(name)
-
-

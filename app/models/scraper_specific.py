@@ -3,22 +3,38 @@ Scraper-specific database models
 Each scraper maintains its own complete set of tables - NO unified scraped_data table
 """
 
-from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, ForeignKey, JSON, Index, Table, Date, DECIMAL
-from sqlalchemy.orm import relationship
-from sqlalchemy.sql import func
 from datetime import datetime
 from typing import Optional
 
-from app.core.database import Base
+from sqlalchemy import (
+    DECIMAL,
+    JSON,
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import relationship
+from sqlalchemy.sql import func
 
+from app.core.database import Base
 
 # ============================================================================
 # REGGORA SCRAPER MODELS
 # ============================================================================
 
+
 class ReggoraResource(Base):
     """Main table for Reggora resources/articles"""
-    __tablename__ = 'reggora_resources'
+
+    __tablename__ = "reggora_resources"
 
     id = Column(Integer, primary_key=True, index=True)
     url = Column(String(500), unique=True, nullable=False, index=True)
@@ -50,10 +66,16 @@ class ReggoraResource(Base):
 
 class ReggoraImage(Base):
     """Images related to Reggora resources"""
-    __tablename__ = 'reggora_images'
+
+    __tablename__ = "reggora_images"
 
     id = Column(Integer, primary_key=True, index=True)
-    resource_id = Column(Integer, ForeignKey('reggora_resources.id', ondelete='CASCADE'), nullable=False, index=True)
+    resource_id = Column(
+        Integer,
+        ForeignKey("reggora_resources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     url = Column(String(1000), nullable=False)
     alt_text = Column(String(500))
     caption = Column(Text)
@@ -68,10 +90,16 @@ class ReggoraImage(Base):
 
 class ReggoraLink(Base):
     """Links related to Reggora resources"""
-    __tablename__ = 'reggora_links'
+
+    __tablename__ = "reggora_links"
 
     id = Column(Integer, primary_key=True, index=True)
-    resource_id = Column(Integer, ForeignKey('reggora_resources.id', ondelete='CASCADE'), nullable=False, index=True)
+    resource_id = Column(
+        Integer,
+        ForeignKey("reggora_resources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     url = Column(String(1000), nullable=False)
     text = Column(String(500))
     is_internal = Column(Boolean, default=False)
@@ -84,7 +112,8 @@ class ReggoraLink(Base):
 
 class ReggoraScrapingLog(Base):
     """Scraping logs for Reggora scraper"""
-    __tablename__ = 'reggora_scraping_logs'
+
+    __tablename__ = "reggora_scraping_logs"
 
     id = Column(Integer, primary_key=True, index=True)
     url = Column(String(500), nullable=False, index=True)
@@ -96,7 +125,8 @@ class ReggoraScrapingLog(Base):
 
 class ReggoraScrapingProgress(Base):
     """Scraping progress tracking for Reggora"""
-    __tablename__ = 'reggora_scraping_progress'
+
+    __tablename__ = "reggora_scraping_progress"
 
     id = Column(Integer, primary_key=True, index=True)
     url = Column(String(500), unique=True, nullable=False, index=True)
@@ -105,8 +135,12 @@ class ReggoraScrapingProgress(Base):
     last_attempt = Column(DateTime(timezone=True))
     error_message = Column(Text)
     response_time = Column(Integer)  # milliseconds
-    resource_id = Column(Integer, ForeignKey('reggora_resources.id', ondelete='SET NULL'), nullable=True)
-    session_id = Column(Integer, ForeignKey('reggora_scraping_sessions.id', ondelete='SET NULL'), nullable=True)
+    resource_id = Column(Integer, ForeignKey("reggora_resources.id", ondelete="SET NULL"), nullable=True)
+    session_id = Column(
+        Integer,
+        ForeignKey("reggora_scraping_sessions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
@@ -117,7 +151,8 @@ class ReggoraScrapingProgress(Base):
 
 class ReggoraScrapingSession(Base):
     """Scraping session management for Reggora"""
-    __tablename__ = 'reggora_scraping_sessions'
+
+    __tablename__ = "reggora_scraping_sessions"
 
     id = Column(Integer, primary_key=True, index=True)
     session_name = Column(String(200), nullable=False)
@@ -125,7 +160,7 @@ class ReggoraScrapingSession(Base):
     completed_urls = Column(Integer, default=0)
     failed_urls = Column(Integer, default=0)
     skipped_urls = Column(Integer, default=0)
-    status = Column(String(50), default='running')  # running, completed, paused, failed
+    status = Column(String(50), default="running")  # running, completed, paused, failed
     started_at = Column(DateTime(timezone=True), server_default=func.now())
     completed_at = Column(DateTime(timezone=True))
     last_activity = Column(DateTime(timezone=True), server_default=func.now())
@@ -134,7 +169,8 @@ class ReggoraScrapingSession(Base):
 
 class ReggoraSitemapUrl(Base):
     """Sitemap URLs cache for Reggora"""
-    __tablename__ = 'reggora_sitemap_urls'
+
+    __tablename__ = "reggora_sitemap_urls"
 
     id = Column(Integer, primary_key=True, index=True)
     sitemap_url = Column(Text, nullable=False, index=True)
@@ -144,18 +180,18 @@ class ReggoraSitemapUrl(Base):
     priority = Column(DECIMAL(3, 2))
     discovered_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    __table_args__ = (
-        Index("idx_reggora_sitemap_urls_page_url", "page_url"),
-    )
+    __table_args__ = (Index("idx_reggora_sitemap_urls_page_url", "page_url"),)
 
 
 # ============================================================================
 # FANNIE MAE SCRAPER MODELS
 # ============================================================================
 
+
 class FannieMaePage(Base):
     """Main table for Fannie Mae pages"""
-    __tablename__ = 'fannie_mae_pages'
+
+    __tablename__ = "fannie_mae_pages"
 
     id = Column(String(36), primary_key=True)  # UUID stored as string
     url = Column(String(1000), unique=True, nullable=False, index=True)
@@ -174,14 +210,14 @@ class FannieMaePage(Base):
     robots_meta = Column(Text)
     local_file_path = Column(Text)  # Path to downloaded file if it's a document
     file_type = Column(String(20))  # Type of file if downloaded
-    
+
     # Enhanced metadata fields
     author = Column(Text)
     publish_date = Column(DateTime(timezone=True))
     modified_date = Column(DateTime(timezone=True))
     category = Column(Text)
     tags = Column(JSON)  # Array of tags
-    language = Column(String(10), default='en')
+    language = Column(String(10), default="en")
     word_count = Column(Integer)
     reading_time = Column(Integer)  # Estimated reading time in minutes
     social_media_links = Column(JSON)  # Social media sharing links
@@ -192,7 +228,7 @@ class FannieMaePage(Base):
     geographic_scope = Column(String(100))
     target_audience = Column(String(100))
     content_format = Column(String(50))  # Format (article, press-release, report, etc.)
-    
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
@@ -216,10 +252,16 @@ class FannieMaePage(Base):
 
 class FannieMaePageLink(Base):
     """Links found on Fannie Mae pages"""
-    __tablename__ = 'fannie_mae_page_links'
+
+    __tablename__ = "fannie_mae_page_links"
 
     id = Column(String(36), primary_key=True)  # UUID stored as string
-    source_page_id = Column(String(36), ForeignKey('fannie_mae_pages.id', ondelete='CASCADE'), nullable=False, index=True)
+    source_page_id = Column(
+        String(36),
+        ForeignKey("fannie_mae_pages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     target_url = Column(Text, nullable=False)
     link_text = Column(Text)
     link_type = Column(String(50))  # 'internal', 'external', 'email', 'phone'
@@ -238,10 +280,16 @@ class FannieMaePageLink(Base):
 
 class FannieMaePageImage(Base):
     """Images found on Fannie Mae pages"""
-    __tablename__ = 'fannie_mae_page_images'
+
+    __tablename__ = "fannie_mae_page_images"
 
     id = Column(String(36), primary_key=True)  # UUID stored as string
-    page_id = Column(String(36), ForeignKey('fannie_mae_pages.id', ondelete='CASCADE'), nullable=False, index=True)
+    page_id = Column(
+        String(36),
+        ForeignKey("fannie_mae_pages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     image_url = Column(Text, nullable=False)
     alt_text = Column(Text)
     title = Column(Text)
@@ -254,17 +302,21 @@ class FannieMaePageImage(Base):
     # Relationships
     page = relationship("FannieMaePage", back_populates="page_images")
 
-    __table_args__ = (
-        Index("idx_fannie_mae_page_images_type", "file_type"),
-    )
+    __table_args__ = (Index("idx_fannie_mae_page_images_type", "file_type"),)
 
 
 class FannieMaePageDocument(Base):
     """Documents found on Fannie Mae pages"""
-    __tablename__ = 'fannie_mae_page_documents'
+
+    __tablename__ = "fannie_mae_page_documents"
 
     id = Column(String(36), primary_key=True)  # UUID stored as string
-    page_id = Column(String(36), ForeignKey('fannie_mae_pages.id', ondelete='CASCADE'), nullable=False, index=True)
+    page_id = Column(
+        String(36),
+        ForeignKey("fannie_mae_pages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     document_url = Column(Text, nullable=False)
     document_name = Column(Text)
     file_type = Column(String(20))
@@ -278,10 +330,16 @@ class FannieMaePageDocument(Base):
 
 class FannieMaeNewsArticle(Base):
     """News articles and press releases from Fannie Mae"""
-    __tablename__ = 'fannie_mae_news_articles'
+
+    __tablename__ = "fannie_mae_news_articles"
 
     id = Column(String(36), primary_key=True)  # UUID stored as string
-    page_id = Column(String(36), ForeignKey('fannie_mae_pages.id', ondelete='CASCADE'), nullable=False, index=True)
+    page_id = Column(
+        String(36),
+        ForeignKey("fannie_mae_pages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     headline = Column(Text, nullable=False)
     summary = Column(Text)
     author = Column(Text)
@@ -302,10 +360,16 @@ class FannieMaeNewsArticle(Base):
 
 class FannieMaeFinancialData(Base):
     """Financial data and reports from Fannie Mae"""
-    __tablename__ = 'fannie_mae_financial_data'
+
+    __tablename__ = "fannie_mae_financial_data"
 
     id = Column(String(36), primary_key=True)  # UUID stored as string
-    page_id = Column(String(36), ForeignKey('fannie_mae_pages.id', ondelete='CASCADE'), nullable=False, index=True)
+    page_id = Column(
+        String(36),
+        ForeignKey("fannie_mae_pages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     data_type = Column(String(100))  # 'loan-performance', 'issuance-data', 'financial-results', etc.
     report_period = Column(String(50))  # 'Q1-2024', '2024', etc.
     data_category = Column(String(100))  # 'single-family', 'multifamily', 'capital-markets'
@@ -326,10 +390,16 @@ class FannieMaeFinancialData(Base):
 
 class FannieMaeProductService(Base):
     """Products and services information from Fannie Mae"""
-    __tablename__ = 'fannie_mae_products_services'
+
+    __tablename__ = "fannie_mae_products_services"
 
     id = Column(String(36), primary_key=True)  # UUID stored as string
-    page_id = Column(String(36), ForeignKey('fannie_mae_pages.id', ondelete='CASCADE'), nullable=False, index=True)
+    page_id = Column(
+        String(36),
+        ForeignKey("fannie_mae_pages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     name = Column(Text, nullable=False)
     description = Column(Text)
     category = Column(String(100))  # 'lending', 'technology', 'data', 'analytics'
@@ -350,10 +420,16 @@ class FannieMaeProductService(Base):
 
 class FannieMaeContactInfo(Base):
     """Contact information from Fannie Mae pages"""
-    __tablename__ = 'fannie_mae_contact_info'
+
+    __tablename__ = "fannie_mae_contact_info"
 
     id = Column(String(36), primary_key=True)  # UUID stored as string
-    page_id = Column(String(36), ForeignKey('fannie_mae_pages.id', ondelete='CASCADE'), nullable=False, index=True)
+    page_id = Column(
+        String(36),
+        ForeignKey("fannie_mae_pages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     contact_type = Column(String(50))  # 'phone', 'email', 'address', 'social'
     contact_value = Column(Text, nullable=False)
     department = Column(String(100))
@@ -371,10 +447,16 @@ class FannieMaeContactInfo(Base):
 
 class FannieMaeForm(Base):
     """Form information from Fannie Mae pages"""
-    __tablename__ = 'fannie_mae_forms'
+
+    __tablename__ = "fannie_mae_forms"
 
     id = Column(String(36), primary_key=True)  # UUID stored as string
-    page_id = Column(String(36), ForeignKey('fannie_mae_pages.id', ondelete='CASCADE'), nullable=False, index=True)
+    page_id = Column(
+        String(36),
+        ForeignKey("fannie_mae_pages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     form_name = Column(Text)
     form_action = Column(Text)
     form_method = Column(String(10))
@@ -385,14 +467,13 @@ class FannieMaeForm(Base):
     # Relationships
     page = relationship("FannieMaePage", back_populates="forms")
 
-    __table_args__ = (
-        Index("idx_fannie_mae_forms_purpose", "purpose"),
-    )
+    __table_args__ = (Index("idx_fannie_mae_forms_purpose", "purpose"),)
 
 
 class FannieMaeDownloadedFile(Base):
     """Downloaded files metadata for Fannie Mae scraper"""
-    __tablename__ = 'fannie_mae_downloaded_files'
+
+    __tablename__ = "fannie_mae_downloaded_files"
 
     id = Column(String(36), primary_key=True)  # UUID stored as string
     original_url = Column(Text, unique=True, nullable=False, index=True)
@@ -407,7 +488,8 @@ class FannieMaeDownloadedFile(Base):
 
 class FannieMaeScrapingSession(Base):
     """Scraping session tracking for Fannie Mae"""
-    __tablename__ = 'fannie_mae_scraping_sessions'
+
+    __tablename__ = "fannie_mae_scraping_sessions"
 
     id = Column(String(36), primary_key=True)  # UUID stored as string
     session_name = Column(String(100))
@@ -416,21 +498,25 @@ class FannieMaeScrapingSession(Base):
     total_pages = Column(Integer, default=0)
     successful_pages = Column(Integer, default=0)
     failed_pages = Column(Integer, default=0)
-    status = Column(String(20), default='running')  # 'running', 'completed', 'failed', 'paused'
+    status = Column(String(20), default="running")  # 'running', 'completed', 'failed', 'paused'
     error_log = Column(Text)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    __table_args__ = (
-        Index("idx_fannie_mae_sessions_status", "status"),
-    )
+    __table_args__ = (Index("idx_fannie_mae_sessions_status", "status"),)
 
 
 class FannieMaeScrapingError(Base):
     """Scraping errors for Fannie Mae"""
-    __tablename__ = 'fannie_mae_scraping_errors'
+
+    __tablename__ = "fannie_mae_scraping_errors"
 
     id = Column(String(36), primary_key=True)  # UUID stored as string
-    session_id = Column(String(36), ForeignKey('fannie_mae_scraping_sessions.id', ondelete='CASCADE'), nullable=True, index=True)
+    session_id = Column(
+        String(36),
+        ForeignKey("fannie_mae_scraping_sessions.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     url = Column(Text, nullable=False)
     error_type = Column(String(100))
     error_message = Column(Text)
@@ -440,14 +526,13 @@ class FannieMaeScrapingError(Base):
     # Relationships
     session = relationship("FannieMaeScrapingSession", backref="errors")
 
-    __table_args__ = (
-        Index("idx_fannie_mae_errors_type", "error_type"),
-    )
+    __table_args__ = (Index("idx_fannie_mae_errors_type", "error_type"),)
 
 
 class FannieMaeSitemapUrl(Base):
     """Sitemap URLs cache for Fannie Mae"""
-    __tablename__ = 'fannie_mae_sitemap_urls'
+
+    __tablename__ = "fannie_mae_sitemap_urls"
 
     id = Column(String(36), primary_key=True)  # UUID stored as string
     sitemap_url = Column(Text, nullable=False, index=True)
@@ -464,16 +549,27 @@ class FannieMaeSitemapUrl(Base):
 
 # Association table for many-to-many relationship between articles and tags
 housingwire_article_tags = Table(
-    'housingwire_article_tags',
+    "housingwire_article_tags",
     Base.metadata,
-    Column('article_id', Integer, ForeignKey('housingwire_articles.id', ondelete='CASCADE'), primary_key=True),
-    Column('tag_id', Integer, ForeignKey('housingwire_tags.id', ondelete='CASCADE'), primary_key=True)
+    Column(
+        "article_id",
+        Integer,
+        ForeignKey("housingwire_articles.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "tag_id",
+        Integer,
+        ForeignKey("housingwire_tags.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
 )
 
 
 class HousingWireArticle(Base):
     """Main table for HousingWire articles"""
-    __tablename__ = 'housingwire_articles'
+
+    __tablename__ = "housingwire_articles"
 
     id = Column(Integer, primary_key=True, index=True)
     url = Column(String(500), unique=True, nullable=False, index=True)
@@ -486,17 +582,23 @@ class HousingWireArticle(Base):
     scraped_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     is_active = Column(Boolean, default=True)
-    
+
     # Enhanced metadata fields
     author_link = Column(String(500), nullable=True)  # URL to author page
     author_bio = Column(Text, nullable=True)  # Author biography
     author_image_url = Column(String(1000), nullable=True)  # URL to author profile image
+    featured_image_url = Column(String(1000), nullable=True)  # URL to featured/header image
     primary_category = Column(String(100), nullable=True, index=True)  # Primary category
     secondary_categories = Column(JSON, nullable=True)  # Array of secondary categories
-    article_metadata = Column(JSON, nullable=True)  # Additional metadata (author_role, all_categories, content_paragraph_count, etc.)
+    article_metadata = Column(
+        JSON, nullable=True
+    )  # Additional metadata (author_role, all_categories, content_paragraph_count, etc.)
 
     # Relationships
     tags = relationship("HousingWireTag", secondary=housingwire_article_tags, back_populates="articles")
+    classifications = relationship(
+        "HousingWireArticleClassification", back_populates="article", cascade="all, delete-orphan"
+    )
 
     __table_args__ = (
         Index("idx_housingwire_articles_category", "category"),
@@ -507,7 +609,8 @@ class HousingWireArticle(Base):
 
 class HousingWireTag(Base):
     """Tags for HousingWire articles"""
-    __tablename__ = 'housingwire_tags'
+
+    __tablename__ = "housingwire_tags"
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(100), unique=True, nullable=False, index=True)
@@ -519,7 +622,8 @@ class HousingWireTag(Base):
 
 class HousingWireCategory(Base):
     """Categories for HousingWire articles"""
-    __tablename__ = 'housingwire_categories'
+
+    __tablename__ = "housingwire_categories"
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(100), unique=True, nullable=False, index=True)
@@ -530,7 +634,8 @@ class HousingWireCategory(Base):
 
 class HousingWireSitemapUrl(Base):
     """Sitemap URLs cache for HousingWire"""
-    __tablename__ = 'housingwire_sitemap_urls'
+
+    __tablename__ = "housingwire_sitemap_urls"
 
     id = Column(Integer, primary_key=True, index=True)
     sitemap_url = Column(Text, nullable=False, index=True)
@@ -540,8 +645,77 @@ class HousingWireSitemapUrl(Base):
     priority = Column(DECIMAL(3, 2))
     discovered_at = Column(DateTime(timezone=True), server_default=func.now())
 
+    __table_args__ = (Index("idx_housingwire_sitemap_urls_page_url", "page_url"),)
+
+
+class HousingWireKeywordMapping(Base):
+    """Keyword-to-category mappings for classification"""
+
+    __tablename__ = "housingwire_keyword_mappings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    main_category = Column(String(200), nullable=False, index=True)
+    subcategory = Column(String(200), nullable=False, index=True)
+    subcategory_variants = Column(String(500), nullable=True)  # comma-separated variants
+    keyword_phrase = Column(String(500), nullable=False, index=True)  # the keyword/phrase to match
+    priority = Column(String(20), nullable=False)  # High, Medium, Low
+    relevance = Column(String(50), nullable=False)  # Mandatory, Direct, Integration, etc.
+    match_type = Column(String(20), nullable=False, index=True)  # PHRASE, TERM, ACRONYM
+    polarity = Column(String(20), nullable=False)  # Include, Exclude
+    base_weight = Column(DECIMAL(5, 2), nullable=False)  # calculated from priority
+    modifier = Column(DECIMAL(5, 2), nullable=False)  # from relevance
+    multiplier = Column(DECIMAL(5, 2), nullable=False)  # from match type
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
     __table_args__ = (
-        Index("idx_housingwire_sitemap_urls_page_url", "page_url"),
+        Index("idx_keyword_mappings_main_category", "main_category"),
+        Index("idx_keyword_mappings_subcategory", "subcategory"),
+        Index("idx_keyword_mappings_keyword_phrase", "keyword_phrase"),
+        Index("idx_keyword_mappings_match_type", "match_type"),
     )
 
 
+class HousingWireClassificationConfig(Base):
+    """Scoring configuration for classification algorithm"""
+
+    __tablename__ = "housingwire_classification_config"
+
+    id = Column(Integer, primary_key=True, index=True)
+    config_type = Column(String(50), nullable=False)  # 'priority', 'relevance', 'match_type'
+    config_key = Column(String(100), nullable=False)  # e.g., 'High', 'Direct', 'PHRASE'
+    base_weight = Column(DECIMAL(5, 2), nullable=True)  # for priority
+    modifier = Column(DECIMAL(5, 2), nullable=True)  # for relevance
+    multiplier = Column(DECIMAL(5, 2), nullable=True)  # for match type
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (UniqueConstraint("config_type", "config_key", name="uq_classification_config_type_key"),)
+
+
+class HousingWireArticleClassification(Base):
+    """Classification results for HousingWire articles"""
+
+    __tablename__ = "housingwire_article_classifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    article_id = Column(Integer, ForeignKey("housingwire_articles.id", ondelete="CASCADE"), nullable=False, index=True)
+    main_category = Column(String(200), nullable=False, index=True)
+    subcategory = Column(String(200), nullable=False, index=True)
+    confidence_score = Column(DECIMAL(5, 2), nullable=False, index=True)  # aggregated score
+    keyword_matches = Column(JSON, nullable=True)  # array of matched keywords with individual scores
+    classification_method = Column(
+        String(50), nullable=False, default="weighted_algorithm"
+    )  # 'weighted_algorithm', 'manual', etc.
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    # Relationships
+    article = relationship("HousingWireArticle", back_populates="classifications")
+
+    __table_args__ = (
+        Index("idx_article_classifications_article_id", "article_id"),
+        Index("idx_article_classifications_main_category", "main_category"),
+        Index("idx_article_classifications_subcategory", "subcategory"),
+        Index("idx_article_classifications_confidence_score", "confidence_score"),
+    )

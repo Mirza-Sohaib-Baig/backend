@@ -42,7 +42,7 @@ try {
     # Use a more robust check - capture both stdout and stderr, check the output
     $rqCheck = & $pythonExe -c "import rq; print('OK')" 2>&1
     $checkOutput = $rqCheck -join "`n"
-    
+
     # Check if the output contains "OK" (success) or if there was an import error
     if ($LASTEXITCODE -ne 0 -or $checkOutput -notmatch "OK" -or $checkOutput -match "ModuleNotFoundError|ImportError") {
         Write-Host "ERROR: Required package 'rq' is not installed in the current environment!" -ForegroundColor Red
@@ -146,7 +146,7 @@ Write-Host ""
 $processes = @()
 foreach ($queue in $queues) {
     Write-Host "Starting worker for queue: $queue..." -ForegroundColor Yellow
-    
+
     try {
         # Start in a new window so we can see output and errors
         # Use the same Python executable we checked dependencies with
@@ -154,7 +154,7 @@ foreach ($queue in $queues) {
         # Add -u flag for unbuffered output so errors show immediately
         $process = Start-Process $pythonExe -ArgumentList "-u", "-m", "app.workers.worker", $queue -PassThru -WindowStyle Normal -WorkingDirectory $projectRoot -NoNewWindow:$false
         $processes += $process
-        
+
         Write-Host "  ✓ Worker started (PID: $($process.Id))" -ForegroundColor Green
         Write-Host "  Window opened - check for any errors" -ForegroundColor Cyan
         Start-Sleep -Seconds 2

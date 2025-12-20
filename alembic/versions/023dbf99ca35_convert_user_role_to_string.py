@@ -5,13 +5,14 @@ Revises: c60b9d60fb29
 Create Date: 2025-11-25 03:47:23.971575
 
 """
-from alembic import op
+
 import sqlalchemy as sa
 
+from alembic import op
 
 # revision identifiers, used by Alembic.
-revision = '023dbf99ca35'
-down_revision = 'c60b9d60fb29'
+revision = "023dbf99ca35"
+down_revision = "c60b9d60fb29"
 branch_labels = None
 depends_on = None
 

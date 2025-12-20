@@ -59,7 +59,6 @@ backend/
 │   │   ├── permission.py # RBAC models (Role, Permission)
 │   │   ├── scraping_job.py # Job scheduling models
 │   │   ├── scraping_task_run.py # Task execution tracking
-│   │   ├── scraped_data.py # Legacy unified data model
 │   │   ├── scraper_cursor_state.py # Resume state management
 │   │   └── scraper_specific.py # Scraper-specific models
 │   ├── schemas/         # Pydantic request/response schemas
@@ -207,6 +206,10 @@ Comprehensive documentation is available in the `docs/` directory:
 - **[Job Scheduling](docs/features/JOB_SCHEDULING.md)** - Scheduling system details
 - **[Scraper Details](docs/features/SCRAPERS.md)** - Individual scraper documentation
 
+### Frontend Integration
+- **[RBAC Frontend Integration](docs/frontend/RBAC_INTEGRATION.md)** - Complete guide for integrating RBAC with frontend
+- **[Permission Quick Reference](docs/frontend/PERMISSION_QUICK_REFERENCE.md)** - Quick reference for all permissions
+
 ### Troubleshooting
 - **[Troubleshooting Guide](docs/troubleshooting/TROUBLESHOOTING.md)** - Common issues and solutions
 - **[Logging Guide](docs/troubleshooting/LOGGING.md)** - Understanding log files
@@ -232,11 +235,11 @@ Comprehensive documentation is available in the `docs/` directory:
 - `DELETE /api/v1/scrape/jobs/{job_id}` - Delete job
 - `GET /api/v1/scrape/logs` - Get scraping logs
 
-### Data Endpoints
+### HousingWire Endpoints
 
-- `GET /api/v1/data` - List scraped data (paginated)
-- `GET /api/v1/data/{id}` - Get specific data item
-- `DELETE /api/v1/data/{id}` - Delete data item
+- `GET /api/v1/housingwire` - List HousingWire articles (with search, pagination, and filtering)
+- `GET /api/v1/housingwire/{id}` - Get specific HousingWire article
+- `DELETE /api/v1/housingwire/{id}` - Delete HousingWire article (requires `DATA_DELETE` permission)
 
 ### Permissions & Roles Endpoints
 
@@ -387,10 +390,23 @@ alembic downgrade -1
 
 ### Code Style
 
+We use **Black** for formatting and **isort** for import sorting. Pre-commit hooks are configured to run these automatically on commit.
+
+**Setup pre-commit hooks:**
 ```bash
-black app/
-isort app/
+python scripts/setup_pre_commit.py
 ```
+
+**Manual formatting:**
+```bash
+black app/ scripts/ alembic/
+isort app/ scripts/ alembic/
+```
+
+**Configuration:**
+- Formatting settings: `pyproject.toml`
+- Pre-commit hooks: `.pre-commit-config.yaml`
+- Line length: 120 characters
 
 For development setup, see [Development Guide](docs/development/DEVELOPMENT.md).
 

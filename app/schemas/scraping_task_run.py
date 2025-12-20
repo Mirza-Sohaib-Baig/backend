@@ -2,14 +2,17 @@
 Scraping task run schemas
 """
 
-from typing import Optional, Dict, Any, List
-from pydantic import BaseModel
 from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel
+
 from app.models.scraping_task_run import TaskRunStatus
 
 
 class ScrapingTaskRunResponse(BaseModel):
     """Scraping task run response schema"""
+
     id: int
     job_id: int
     status: TaskRunStatus
@@ -28,9 +31,9 @@ class ScrapingTaskRunResponse(BaseModel):
 
 class ScrapingTaskRunList(BaseModel):
     """Scraping task run list response schema"""
+
     items: list[ScrapingTaskRunResponse]
     total: int
     page: int
     size: int
     pages: int
-

@@ -183,14 +183,9 @@ GET /api/v1/permissions/users/5/roles
 
 ## Migration from Legacy System
 
-The system supports backward compatibility with the legacy `role` field:
+The legacy `role` field has been removed. All users must use the RBAC system with roles assigned via the `user_role` relationship table.
 
-- Users with `role="admin"` are treated as superusers
-- Users with `role="user"` get basic user permissions
-- New RBAC system takes precedence when roles are assigned
-
-To migrate:
-1. Create roles in new system
-2. Assign roles to users
-3. Legacy `role` field is ignored when new roles exist
-
+To migrate existing users:
+1. Ensure all users have appropriate roles assigned
+2. Run the migration to remove the legacy `role` column
+3. Use the RBAC system exclusively for permission management

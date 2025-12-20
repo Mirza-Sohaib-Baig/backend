@@ -5,39 +5,30 @@ Converts async operations to work with SQLAlchemy
 """
 
 import asyncio
-import aiohttp
-import aiofiles
-import time
-import xml.etree.ElementTree as ET
-import re
-from typing import List, Dict, Any, Optional
-from datetime import datetime
-from urllib.parse import urljoin, urlparse
-import os
 import logging
-from email.utils import parsedate_to_datetime
-import dateutil.parser
+import os
+import re
+import time
+import uuid
+import xml.etree.ElementTree as ET
+from datetime import datetime
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
+from typing import Any, Dict, List, Optional
+from urllib.parse import urljoin, urlparse
 
+import aiofiles
+import aiohttp
+import dateutil.parser
 from bs4 import BeautifulSoup
 
-from app.scrapers.base import BaseScraper, ScraperResult
 from app.core.config import settings
 from app.core.database import SessionLocal
+from app.core.error_handling import HTTP403Error  # pyright: ignore[reportUnusedImport]
+from app.core.error_handling import DNSError, exponential_backoff, handle_403_with_backoff, handle_dns_error
 from app.core.logging_config import get_logger
-from app.core.error_handling import (
-    HTTP403Error,  # pyright: ignore[reportUnusedImport]
-    DNSError,
-    exponential_backoff,
-    handle_403_with_backoff,
-    handle_dns_error,
-)
-from app.models.scraper_specific import (
-    FannieMaeSitemapUrl,
-    FannieMaePage,
-    FannieMaeDownloadedFile,
-)
-import uuid
+from app.models.scraper_specific import FannieMaeDownloadedFile, FannieMaePage, FannieMaeSitemapUrl
+from app.scrapers.base import BaseScraper, ScraperResult
 
 # Use scraper-specific logger for better debugging
 logger = get_logger("app.scrapers.fannie_mae")
@@ -45,7 +36,8 @@ logger = get_logger("app.scrapers.fannie_mae")
 # On Windows, use SelectorEventLoop instead of ProactorEventLoop to avoid socket cleanup issues
 # when mixing async and sync code (e.g., in RQ workers)
 import sys
-if sys.platform == 'win32':
+
+if sys.platform == "win32":
     try:
         # Set event loop policy to use SelectorEventLoop on Windows
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -118,6 +110,7 @@ class FannieMaeScraper(BaseScraper):
     def _get_event_loop(self):
         """Get or create event loop - use SelectorEventLoop on Windows to avoid socket issues"""
         import sys
+
         try:
             loop = asyncio.get_event_loop()
             if loop.is_closed():
@@ -125,7 +118,7 @@ class FannieMaeScraper(BaseScraper):
         except RuntimeError:
             # On Windows, use SelectorEventLoop instead of ProactorEventLoop
             # to avoid socket cleanup issues when mixing async/sync code
-            if sys.platform == 'win32':
+            if sys.platform == "win32":
                 loop = asyncio.SelectorEventLoop()
             else:
                 loop = asyncio.new_event_loop()
@@ -166,31 +159,33 @@ class FannieMaeScraper(BaseScraper):
                     if loop.is_running():
                         # If loop is running, we can't use run_until_complete
                         # Try to close connector directly instead
-                        if hasattr(self.session, 'connector') and self.session.connector:
+                        if hasattr(self.session, "connector") and self.session.connector:
                             if not self.session.connector.closed:
                                 self.session.connector.close()
                         self.session = None
                     else:
                         # If loop is not running, we can use run_until_complete
                         # Suppress Windows-specific asyncio warnings and socket errors
-                        import warnings
                         import sys
+                        import warnings
+
                         with warnings.catch_warnings():
                             warnings.filterwarnings("ignore", category=RuntimeWarning)
                             try:
                                 # Close session properly
                                 loop.run_until_complete(self._close_session())
                                 # Give the loop a moment to clean up
-                                if sys.platform == 'win32':
+                                if sys.platform == "win32":
                                     # On Windows, wait a bit for cleanup to complete
                                     import time
+
                                     time.sleep(0.1)
                             except (RuntimeError, OSError) as e:
                                 # Windows-specific: suppress socket errors during cleanup
                                 if "WinError 10038" not in str(e) and "not a socket" not in str(e):
                                     logger.debug(f"Cleanup warning: {e}")
                                 # Try to close connector directly as fallback
-                                if self.session and hasattr(self.session, 'connector') and self.session.connector:
+                                if self.session and hasattr(self.session, "connector") and self.session.connector:
                                     try:
                                         if not self.session.connector.closed:
                                             self.session.connector.close()
@@ -199,7 +194,7 @@ class FannieMaeScraper(BaseScraper):
                                 self.session = None
                 else:
                     # No valid loop, try to close connector directly
-                    if hasattr(self.session, 'connector') and self.session.connector:
+                    if hasattr(self.session, "connector") and self.session.connector:
                         if not self.session.connector.closed:
                             self.session.connector.close()
                     self.session = None
@@ -209,7 +204,7 @@ class FannieMaeScraper(BaseScraper):
                 if "WinError 10038" not in str(e) and "not a socket" not in str(e):
                     logger.debug(f"Cleanup warning: {e}")
                 try:
-                    if self.session and hasattr(self.session, 'connector') and self.session.connector:
+                    if self.session and hasattr(self.session, "connector") and self.session.connector:
                         if not self.session.connector.closed:
                             self.session.connector.close()
                 except Exception:
@@ -229,9 +224,7 @@ class FannieMaeScraper(BaseScraper):
 
             # Filter out already-scraped URLs
             new_urls = self._filter_already_scraped(urls)
-            logger.info(
-                f"Found {len(urls)} URLs from sitemap, {len(new_urls)} new URLs to scrape"
-            )
+            logger.info(f"Found {len(urls)} URLs from sitemap, {len(new_urls)} new URLs to scrape")
             return new_urls
         except Exception as e:
             logger.error(f"Error fetching URLs from sitemap: {e}")
@@ -239,7 +232,8 @@ class FannieMaeScraper(BaseScraper):
         finally:
             # On Windows, ensure proper cleanup of event loop
             import sys
-            if sys.platform == 'win32' and loop and not loop.is_closed():
+
+            if sys.platform == "win32" and loop and not loop.is_closed():
                 try:
                     # Cancel any pending tasks
                     pending = asyncio.all_tasks(loop)
@@ -268,61 +262,35 @@ class FannieMaeScraper(BaseScraper):
                     # Read as bytes first
                     content_bytes = await response.read()
                     # Try to detect encoding from response headers
-                    encoding = response.charset or 'utf-8'
+                    encoding = response.charset or "utf-8"
                     try:
-                        content = content_bytes.decode(encoding, errors='strict')
+                        content = content_bytes.decode(encoding, errors="strict")
                     except (UnicodeDecodeError, UnicodeError):
                         # If detected encoding fails, try UTF-8 with error replacement
                         try:
-                            content = content_bytes.decode('utf-8', errors='replace')
+                            content = content_bytes.decode("utf-8", errors="replace")
                         except Exception:
                             # Final fallback to latin-1 which can decode any byte
-                            content = content_bytes.decode('latin-1', errors='replace')
+                            content = content_bytes.decode("latin-1", errors="replace")
                     root = ET.fromstring(content)
 
                     # Handle sitemap index - collect sitemap files
-                    for sitemap in root.findall(
-                        ".//{http://www.sitemaps.org/schemas/sitemap/0.9}sitemap"
-                    ):
-                        loc = sitemap.find(
-                            "{http://www.sitemaps.org/schemas/sitemap/0.9}loc"
-                        )
+                    for sitemap in root.findall(".//{http://www.sitemaps.org/schemas/sitemap/0.9}sitemap"):
+                        loc = sitemap.find("{http://www.sitemaps.org/schemas/sitemap/0.9}loc")
                         if loc is not None and loc.text:
                             sitemap_files.append(loc.text)
 
                     # Handle individual URLs in main sitemap
-                    for url in root.findall(
-                        ".//{http://www.sitemaps.org/schemas/sitemap/0.9}url"
-                    ):
-                        loc = url.find(
-                            "{http://www.sitemaps.org/schemas/sitemap/0.9}loc"
-                        )
-                        lastmod = url.find(
-                            "{http://www.sitemaps.org/schemas/sitemap/0.9}lastmod"
-                        )
-                        changefreq = url.find(
-                            "{http://www.sitemaps.org/schemas/sitemap/0.9}changefreq"
-                        )
-                        priority = url.find(
-                            "{http://www.sitemaps.org/schemas/sitemap/0.9}priority"
-                        )
+                    for url in root.findall(".//{http://www.sitemaps.org/schemas/sitemap/0.9}url"):
+                        loc = url.find("{http://www.sitemaps.org/schemas/sitemap/0.9}loc")
+                        lastmod = url.find("{http://www.sitemaps.org/schemas/sitemap/0.9}lastmod")
+                        changefreq = url.find("{http://www.sitemaps.org/schemas/sitemap/0.9}changefreq")
+                        priority = url.find("{http://www.sitemaps.org/schemas/sitemap/0.9}priority")
 
                         if loc is not None and loc.text:
-                            lastmod_text = (
-                                lastmod.text
-                                if lastmod is not None and lastmod.text
-                                else None
-                            )
-                            changefreq_text = (
-                                changefreq.text
-                                if changefreq is not None and changefreq.text
-                                else None
-                            )
-                            priority_val = (
-                                float(priority.text)
-                                if priority is not None and priority.text
-                                else None
-                            )
+                            lastmod_text = lastmod.text if lastmod is not None and lastmod.text else None
+                            changefreq_text = changefreq.text if changefreq is not None and changefreq.text else None
+                            priority_val = float(priority.text) if priority is not None and priority.text else None
                             all_urls_data.append(
                                 (
                                     loc.text,
@@ -349,49 +317,29 @@ class FannieMaeScraper(BaseScraper):
                         # Read as bytes first
                         content_bytes = await response.read()
                         # Try to detect encoding from response headers
-                        encoding = response.charset or 'utf-8'
+                        encoding = response.charset or "utf-8"
                         try:
-                            content = content_bytes.decode(encoding, errors='strict')
+                            content = content_bytes.decode(encoding, errors="strict")
                         except (UnicodeDecodeError, UnicodeError):
                             # If detected encoding fails, try UTF-8 with error replacement
                             try:
-                                content = content_bytes.decode('utf-8', errors='replace')
+                                content = content_bytes.decode("utf-8", errors="replace")
                             except Exception:
                                 # Final fallback to latin-1 which can decode any byte
-                                content = content_bytes.decode('latin-1', errors='replace')
+                                content = content_bytes.decode("latin-1", errors="replace")
                         root = ET.fromstring(content)
-                        for url in root.findall(
-                            ".//{http://www.sitemaps.org/schemas/sitemap/0.9}url"
-                        ):
-                            loc = url.find(
-                                "{http://www.sitemaps.org/schemas/sitemap/0.9}loc"
-                            )
-                            lastmod = url.find(
-                                "{http://www.sitemaps.org/schemas/sitemap/0.9}lastmod"
-                            )
-                            changefreq = url.find(
-                                "{http://www.sitemaps.org/schemas/sitemap/0.9}changefreq"
-                            )
-                            priority = url.find(
-                                "{http://www.sitemaps.org/schemas/sitemap/0.9}priority"
-                            )
+                        for url in root.findall(".//{http://www.sitemaps.org/schemas/sitemap/0.9}url"):
+                            loc = url.find("{http://www.sitemaps.org/schemas/sitemap/0.9}loc")
+                            lastmod = url.find("{http://www.sitemaps.org/schemas/sitemap/0.9}lastmod")
+                            changefreq = url.find("{http://www.sitemaps.org/schemas/sitemap/0.9}changefreq")
+                            priority = url.find("{http://www.sitemaps.org/schemas/sitemap/0.9}priority")
 
                             if loc is not None and loc.text:
-                                lastmod_text = (
-                                    lastmod.text
-                                    if lastmod is not None and lastmod.text
-                                    else None
-                                )
+                                lastmod_text = lastmod.text if lastmod is not None and lastmod.text else None
                                 changefreq_text = (
-                                    changefreq.text
-                                    if changefreq is not None and changefreq.text
-                                    else None
+                                    changefreq.text if changefreq is not None and changefreq.text else None
                                 )
-                                priority_val = (
-                                    float(priority.text)
-                                    if priority is not None and priority.text
-                                    else None
-                                )
+                                priority_val = float(priority.text) if priority is not None and priority.text else None
                                 all_urls_data.append(
                                     (
                                         loc.text,
@@ -418,11 +366,7 @@ class FannieMaeScraper(BaseScraper):
             ) in all_urls_data:
                 try:
                     # Check if already exists
-                    existing = (
-                        db.query(FannieMaeSitemapUrl)
-                        .filter(FannieMaeSitemapUrl.page_url == page_url)
-                        .first()
-                    )
+                    existing = db.query(FannieMaeSitemapUrl).filter(FannieMaeSitemapUrl.page_url == page_url).first()
 
                     if not existing:
                         lastmod_dt = None
@@ -471,9 +415,7 @@ class FannieMaeScraper(BaseScraper):
         # Check problematic URL patterns
         for pattern in self.problematic_url_patterns:
             if pattern in url:
-                logger.debug(
-                    f"Skipping known problematic URL pattern: {url} (matches: {pattern})"
-                )
+                logger.debug(f"Skipping known problematic URL pattern: {url} (matches: {pattern})")
                 return True
 
         # Check if URL points to a problematic external domain
@@ -486,9 +428,7 @@ class FannieMaeScraper(BaseScraper):
         if self.filter_external_domains:
             base_domain = urlparse(self.base_url).netloc
             if parsed_url.netloc and parsed_url.netloc != base_domain:
-                logger.debug(
-                    f"Skipping external domain URL: {url} (base: {base_domain})"
-                )
+                logger.debug(f"Skipping external domain URL: {url} (base: {base_domain})")
                 return True
 
         return False
@@ -560,20 +500,13 @@ class FannieMaeScraper(BaseScraper):
 
                                 content_text = f"[Binary file - {file_type.upper()}]"
                                 if local_file_path:
-                                    content_text += (
-                                        f" - Downloaded to: {local_file_path}"
-                                    )
+                                    content_text += f" - Downloaded to: {local_file_path}"
 
                                 # Extract basic info from URL
                                 url_path = urlparse(url).path
                                 filename = url_path.split("/")[-1] if url_path else url
                                 # Clean up filename for title
-                                title = (
-                                    filename.replace(".pdf", "")
-                                    .replace("-", " ")
-                                    .replace("_", " ")
-                                    .title()
-                                )
+                                title = filename.replace(".pdf", "").replace("-", " ").replace("_", " ").title()
 
                                 logger.debug(
                                     "Handling binary file: %s (type: %s, downloaded: %s)",
@@ -610,22 +543,26 @@ class FannieMaeScraper(BaseScraper):
                                 # This approach allows us to handle encoding issues gracefully
                                 try:
                                     content_bytes = await response.read()
-                                    
+
                                     # Try to use response.text() encoding detection if available
                                     # Otherwise, try multiple encoding strategies
-                                    encoding = response.charset or 'utf-8'
-                                    
+                                    encoding = response.charset or "utf-8"
+
                                     # Try decoding with detected encoding first
                                     try:
-                                        content = content_bytes.decode(encoding, errors='strict')
-                                    except (UnicodeDecodeError, UnicodeError, LookupError):
+                                        content = content_bytes.decode(encoding, errors="strict")
+                                    except (
+                                        UnicodeDecodeError,
+                                        UnicodeError,
+                                        LookupError,
+                                    ):
                                         # If detected encoding fails, try UTF-8 with error replacement
                                         try:
-                                            content = content_bytes.decode('utf-8', errors='replace')
+                                            content = content_bytes.decode("utf-8", errors="replace")
                                             logger.debug(f"Used UTF-8 with error replacement for {url}")
                                         except Exception:
                                             # Final fallback to latin-1 which can decode any byte
-                                            content = content_bytes.decode('latin-1', errors='replace')
+                                            content = content_bytes.decode("latin-1", errors="replace")
                                             logger.debug(f"Used latin-1 fallback for {url}")
                                 except Exception as e:
                                     logger.error(f"Failed to read/decode content for {url}: {e}")
@@ -638,20 +575,11 @@ class FannieMaeScraper(BaseScraper):
                                 # Extract page data with error handling
                                 try:
                                     page_data = self._extract_page_info(url, content)
-                                    useful_content = (
-                                        page_data.get("useful_content")
-                                        or page_data.get("content")
-                                        or ""
-                                    )
+                                    useful_content = page_data.get("useful_content") or page_data.get("content") or ""
 
                                     # Log content extraction results
-                                    if (
-                                        not useful_content
-                                        or len(useful_content.strip()) == 0
-                                    ):
-                                        logger.warning(
-                                            "No content extracted for URL: %s", url
-                                        )
+                                    if not useful_content or len(useful_content.strip()) == 0:
+                                        logger.warning("No content extracted for URL: %s", url)
                                     elif len(useful_content.strip()) < 50:
                                         logger.warning(
                                             "Content too short for URL: %s (length: %d)",
@@ -684,7 +612,11 @@ class FannieMaeScraper(BaseScraper):
                                         },
                                         success=True,
                                     )
-                                except (UnicodeDecodeError, UnicodeError, LookupError) as e:
+                                except (
+                                    UnicodeDecodeError,
+                                    UnicodeError,
+                                    LookupError,
+                                ) as e:
                                     logger.error(f"Encoding error during content extraction for {url}: {e}")
                                     return ScraperResult(
                                         url=url,
@@ -704,9 +636,7 @@ class FannieMaeScraper(BaseScraper):
                                 await asyncio.sleep(wait_time)
                                 continue
                             else:
-                                logger.error(
-                                    f"HTTP 403 - Access forbidden after {max_retries} attempts for {url}"
-                                )
+                                logger.error(f"HTTP 403 - Access forbidden after {max_retries} attempts for {url}")
                                 return ScraperResult(
                                     url=url,
                                     success=False,
@@ -721,14 +651,10 @@ class FannieMaeScraper(BaseScraper):
 
                 except (aiohttp.ClientConnectorError, aiohttp.ClientOSError) as e:
                     # DNS or connection errors
-                    if "Name or service not known" in str(
-                        e
-                    ) or "nodename nor servname" in str(e):
+                    if "Name or service not known" in str(e) or "nodename nor servname" in str(e):
                         # DNS error - use longer delay
                         if attempt < max_retries - 1:
-                            wait_time = min(
-                                10 * (2**attempt), 600
-                            )  # 10, 20, 40 seconds
+                            wait_time = min(10 * (2**attempt), 600)  # 10, 20, 40 seconds
                             logger.warning(
                                 f"DNS error for {url} (attempt {attempt + 1}/{max_retries}). "
                                 f"Retrying in {wait_time}s..."
@@ -736,9 +662,7 @@ class FannieMaeScraper(BaseScraper):
                             await asyncio.sleep(wait_time)
                             continue
                         else:
-                            logger.error(
-                                f"DNS error after {max_retries} attempts for {url}"
-                            )
+                            logger.error(f"DNS error after {max_retries} attempts for {url}")
                             return ScraperResult(
                                 url=url,
                                 success=False,
@@ -767,9 +691,7 @@ class FannieMaeScraper(BaseScraper):
                         await asyncio.sleep(wait_time)
                         continue
                     else:
-                        logger.error(
-                            f"Timeout error after {max_retries} attempts for {url}"
-                        )
+                        logger.error(f"Timeout error after {max_retries} attempts for {url}")
                         return ScraperResult(
                             url=url,
                             success=False,
@@ -833,15 +755,15 @@ class FannieMaeScraper(BaseScraper):
         ]
         file_indicators = ["/pdf/", "/document/", "/media/document/"]
         url_lower = url.lower()
-        
+
         # Check if URL ends with file extension
         if any(url_lower.endswith(ext) for ext in file_extensions):
             return True
-        
+
         # Check if URL contains file indicators (like /media/document/pdf/)
         if any(indicator in url_lower for indicator in file_indicators):
             return True
-        
+
         # Check if URL path ends with a filename that looks like a file (has extension-like pattern)
         # This handles cases like: /media/document/pdf/singlefamilytrustagreement2007pdf
         parsed = urlparse(url)
@@ -851,7 +773,7 @@ class FannieMaeScraper(BaseScraper):
             # Make sure it's not just a word in the middle of the path
             if "/" in path and len(path.split("/")[-1]) > 3:  # Has a filename-like segment
                 return True
-        
+
         return False
 
     def _get_file_type(self, url: str) -> str:
@@ -859,7 +781,7 @@ class FannieMaeScraper(BaseScraper):
         url_lower = url.lower()
         parsed = urlparse(url)
         path = url_lower
-        
+
         # Check explicit extensions first
         if url_lower.endswith(".pdf"):
             return "pdf"
@@ -873,7 +795,7 @@ class FannieMaeScraper(BaseScraper):
             return "text"
         elif url_lower.endswith(".csv"):
             return "csv"
-        
+
         # Check path patterns
         if "/pdf/" in url_lower or path.endswith("pdf"):
             return "pdf"
@@ -882,18 +804,18 @@ class FannieMaeScraper(BaseScraper):
             if "pdf" in path:
                 return "pdf"
             return "document"
-        
+
         return "other"
 
     def _get_download_path(self, url: str, file_type: str) -> str:
         """Generate local download path for file"""
         parsed = urlparse(url)
         filename = os.path.basename(parsed.path)
-        
+
         # Clean up filename - remove query params, handle missing extensions
         if "?" in filename:
             filename = filename.split("?")[0]
-        
+
         # If filename doesn't have an extension, try to add one based on file_type
         if not filename or "." not in filename:
             # Try to extract a meaningful name from the path
@@ -905,7 +827,7 @@ class FannieMaeScraper(BaseScraper):
                 if "?" in base_name:
                     base_name = base_name.split("?")[0]
                 # Clean up the name (remove special chars, limit length)
-                base_name = re.sub(r'[^\w\-_\.]', '_', base_name)
+                base_name = re.sub(r"[^\w\-_\.]", "_", base_name)
                 base_name = base_name[:100]  # Limit length
                 if base_name:
                     filename = f"{base_name}.{file_type}"
@@ -956,34 +878,24 @@ class FannieMaeScraper(BaseScraper):
                     # Update last accessed time
                     downloaded_file.last_accessed = datetime.utcnow()
                     db.commit()
-                    logger.debug(
-                        f"File already downloaded: {url} -> {downloaded_file.local_file_path}"
-                    )
+                    logger.debug(f"File already downloaded: {url} -> {downloaded_file.local_file_path}")
                     return downloaded_file.local_file_path
                 else:
                     # File was deleted, mark as unsuccessful
                     downloaded_file.download_successful = False
                     db.commit()
-                    logger.warning(
-                        f"Downloaded file missing from disk: {downloaded_file.local_file_path}"
-                    )
+                    logger.warning(f"Downloaded file missing from disk: {downloaded_file.local_file_path}")
 
             return None
         finally:
             db.close()
 
-    async def _record_downloaded_file(
-        self, url: str, local_path: str, file_type: str, file_size: Optional[int] = None
-    ):
+    async def _record_downloaded_file(self, url: str, local_path: str, file_type: str, file_size: Optional[int] = None):
         """Record a successfully downloaded file"""
         db = SessionLocal()
         try:
             # Check if record exists
-            existing = (
-                db.query(FannieMaeDownloadedFile)
-                .filter(FannieMaeDownloadedFile.original_url == url)
-                .first()
-            )
+            existing = db.query(FannieMaeDownloadedFile).filter(FannieMaeDownloadedFile.original_url == url).first()
 
             if existing:
                 # Update existing record
@@ -1052,13 +964,9 @@ class FannieMaeScraper(BaseScraper):
                         file_size = os.path.getsize(local_path)
 
                     # Record download
-                    await self._record_downloaded_file(
-                        url, local_path, file_type, file_size
-                    )
+                    await self._record_downloaded_file(url, local_path, file_type, file_size)
 
-                    logger.info(
-                        f"Downloaded file: {url} -> {local_path} ({file_size} bytes)"
-                    )
+                    logger.info(f"Downloaded file: {url} -> {local_path} ({file_size} bytes)")
                     return local_path
                 else:
                     logger.warning(f"Failed to download {url}: HTTP {response.status}")
@@ -1070,9 +978,7 @@ class FannieMaeScraper(BaseScraper):
                 db = SessionLocal()
                 try:
                     existing = (
-                        db.query(FannieMaeDownloadedFile)
-                        .filter(FannieMaeDownloadedFile.original_url == url)
-                        .first()
+                        db.query(FannieMaeDownloadedFile).filter(FannieMaeDownloadedFile.original_url == url).first()
                     )
                     if existing:
                         existing.download_successful = False
@@ -1148,8 +1054,9 @@ class FannieMaeScraper(BaseScraper):
                 soup = BeautifulSoup(content, "xml")
             except (ValueError, TypeError):
                 # Fallback to html parser with warning suppression
-                from bs4 import XMLParsedAsHTMLWarning
                 import warnings
+
+                from bs4 import XMLParsedAsHTMLWarning
 
                 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
                 soup = BeautifulSoup(content, "html.parser")
@@ -1307,9 +1214,7 @@ class FannieMaeScraper(BaseScraper):
             if (
                 line
                 and len(line) > 10  # Skip very short lines
-                and not line.lower().startswith(
-                    ("home", "about", "contact", "privacy", "terms")
-                )
+                and not line.lower().startswith(("home", "about", "contact", "privacy", "terms"))
                 and not line.lower().endswith(("cookie", "policy", "sitemap"))
                 and "©" not in line
                 and "all rights reserved" not in line.lower()
@@ -1318,9 +1223,7 @@ class FannieMaeScraper(BaseScraper):
 
         return "\n".join(cleaned_lines)
 
-    def _extract_comprehensive_metadata(
-        self, soup: BeautifulSoup, url: str, title: str
-    ) -> Dict[str, Any]:
+    def _extract_comprehensive_metadata(self, soup: BeautifulSoup, url: str, title: str) -> Dict[str, Any]:
         """Extract comprehensive metadata from the page"""
         metadata: Dict[str, Any] = {
             "author": None,
@@ -1474,11 +1377,7 @@ class FannieMaeScraper(BaseScraper):
                         tag_text = str(content).strip() if content else ""
                         if tag_text:
                             # Split comma-separated keywords
-                            tags = [
-                                tag.strip()
-                                for tag in tag_text.split(",")
-                                if tag.strip()
-                            ]
+                            tags = [tag.strip() for tag in tag_text.split(",") if tag.strip()]
                             if isinstance(metadata["tags"], list):
                                 metadata["tags"].extend(tags)
                     else:
@@ -1496,9 +1395,7 @@ class FannieMaeScraper(BaseScraper):
         if lang_elem and lang_elem.get("lang"):
             lang_attr = lang_elem.get("lang")
             if lang_attr:
-                metadata["language"] = str(lang_attr)[
-                    :2
-                ]  # Get first 2 chars (e.g., 'en' from 'en-US')
+                metadata["language"] = str(lang_attr)[:2]  # Get first 2 chars (e.g., 'en' from 'en-US')
 
         # Extract social media links
         social_links = {}
@@ -1549,13 +1446,9 @@ class FannieMaeScraper(BaseScraper):
         content_text = soup.get_text().lower()
         if any(word in content_text for word in ["lender", "lending", "mortgage"]):
             metadata["target_audience"] = "lenders"
-        elif any(
-            word in content_text for word in ["investor", "investment", "securities"]
-        ):
+        elif any(word in content_text for word in ["investor", "investment", "securities"]):
             metadata["target_audience"] = "investors"
-        elif any(
-            word in content_text for word in ["borrower", "homebuyer", "consumer"]
-        ):
+        elif any(word in content_text for word in ["borrower", "homebuyer", "consumer"]):
             metadata["target_audience"] = "consumers"
         else:
             metadata["target_audience"] = "general"
@@ -1636,9 +1529,7 @@ class FannieMaeScraper(BaseScraper):
 
         return links
 
-    def _extract_images(
-        self, soup: BeautifulSoup, base_url: str
-    ) -> List[Dict[str, Any]]:
+    def _extract_images(self, soup: BeautifulSoup, base_url: str) -> List[Dict[str, Any]]:
         """Extract all images from the page"""
         images = []
 
@@ -1650,19 +1541,11 @@ class FannieMaeScraper(BaseScraper):
                 width_attr = img.get("width")
                 height_attr = img.get("height")
                 try:
-                    width = (
-                        int(str(width_attr))
-                        if width_attr and str(width_attr).isdigit()
-                        else None
-                    )
+                    width = int(str(width_attr)) if width_attr and str(width_attr).isdigit() else None
                 except (ValueError, TypeError):
                     width = None
                 try:
-                    height = (
-                        int(str(height_attr))
-                        if height_attr and str(height_attr).isdigit()
-                        else None
-                    )
+                    height = int(str(height_attr)) if height_attr and str(height_attr).isdigit() else None
                 except (ValueError, TypeError):
                     height = None
 
@@ -1678,18 +1561,14 @@ class FannieMaeScraper(BaseScraper):
 
         return images
 
-    def _extract_documents(
-        self, soup: BeautifulSoup, base_url: str
-    ) -> List[Dict[str, Any]]:
+    def _extract_documents(self, soup: BeautifulSoup, base_url: str) -> List[Dict[str, Any]]:
         """Extract downloadable documents from the page"""
         documents = []
 
         # Look for PDF links
         for link in soup.find_all("a", href=True):
             href = str(link["href"])
-            if href.lower().endswith(
-                (".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx")
-            ):
+            if href.lower().endswith((".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx")):
                 full_url = urljoin(base_url, href)
                 documents.append(
                     {
@@ -1709,17 +1588,13 @@ class FannieMaeScraper(BaseScraper):
         phone_pattern = r"\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}"
         phone_matches = re.findall(phone_pattern, soup.get_text())
         for phone in phone_matches:
-            contact_info.append(
-                {"type": "phone", "value": phone, "department": "general"}
-            )
+            contact_info.append({"type": "phone", "value": phone, "department": "general"})
 
         # Extract email addresses
         email_pattern = r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b"
         email_matches = re.findall(email_pattern, soup.get_text())
         for email in email_matches:
-            contact_info.append(
-                {"type": "email", "value": email, "department": "general"}
-            )
+            contact_info.append({"type": "email", "value": email, "department": "general"})
 
         return contact_info
 
@@ -1748,9 +1623,7 @@ class FannieMaeScraper(BaseScraper):
 
         return forms
 
-    def _extract_news_articles(
-        self, soup: BeautifulSoup, _url: str
-    ) -> List[Dict[str, Any]]:
+    def _extract_news_articles(self, soup: BeautifulSoup, _url: str) -> List[Dict[str, Any]]:
         """Extract news articles from the page"""
         articles = []
 
@@ -1780,9 +1653,7 @@ class FannieMaeScraper(BaseScraper):
 
         return articles
 
-    def _extract_financial_data(
-        self, soup: BeautifulSoup, _url: str
-    ) -> List[Dict[str, Any]]:
+    def _extract_financial_data(self, soup: BeautifulSoup, _url: str) -> List[Dict[str, Any]]:
         """Extract financial data from the page"""
         financial_data = []
 
@@ -1791,19 +1662,12 @@ class FannieMaeScraper(BaseScraper):
         for table in tables:
             # Check if table contains financial data
             table_text = table.get_text().lower()
-            if any(
-                keyword in table_text
-                for keyword in ["loan", "performance", "financial", "revenue", "profit"]
-            ):
-                financial_data.append(
-                    {"type": "table_data", "data": str(table), "category": "financial"}
-                )
+            if any(keyword in table_text for keyword in ["loan", "performance", "financial", "revenue", "profit"]):
+                financial_data.append({"type": "table_data", "data": str(table), "category": "financial"})
 
         return financial_data
 
-    def _extract_products_services(
-        self, soup: BeautifulSoup, _url: str
-    ) -> List[Dict[str, Any]]:
+    def _extract_products_services(self, soup: BeautifulSoup, _url: str) -> List[Dict[str, Any]]:
         """Extract products and services information"""
         products = []
 
@@ -1836,7 +1700,7 @@ class FannieMaeScraper(BaseScraper):
             try:
                 # Try to close the connector directly (synchronous operation)
                 # This is safer than trying to run async code in __del__
-                if hasattr(self.session, 'connector') and self.session.connector:
+                if hasattr(self.session, "connector") and self.session.connector:
                     if not self.session.connector.closed:
                         self.session.connector.close()
             except (AttributeError, RuntimeError, Exception):

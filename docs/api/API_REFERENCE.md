@@ -148,7 +148,7 @@ Logout (client should discard tokens).
 
 ### Get Current User
 
-Get information about the currently authenticated user.
+Get information about the currently authenticated user with permissions (for frontend UI).
 
 **Endpoint:** `GET /api/v1/auth/me`
 
@@ -162,7 +162,23 @@ Get information about the currently authenticated user.
   "username": "username",
   "full_name": "Full Name",
   "is_active": true,
-  "is_superuser": false,
+  "role": "user",
+  "roles": [
+    {
+      "id": 2,
+      "name": "user",
+      "description": "Default user role"
+    }
+  ],
+  "permissions": [
+    "auth:login",
+    "auth:logout",
+    "job:create",
+    "job:read",
+    "job:update",
+    "data:read",
+    "data:list"
+  ],
   "created_at": "2024-01-01T00:00:00Z"
 }
 ```
@@ -390,19 +406,23 @@ Get scraping task run logs.
 }
 ```
 
-## Data Endpoints
+## HousingWire Endpoints
 
-### List Scraped Data
+### List HousingWire Articles
 
-Get scraped data items.
+Get HousingWire articles with search, pagination, and filtering.
 
-**Endpoint:** `GET /api/v1/data`
+**Endpoint:** `GET /api/v1/housingwire`
 
 **Authentication:** Required
 
 **Query Parameters:**
-- `job_id` (int, optional): Filter by job ID
-- `category` (string, optional): Filter by category
+- `search` (string, optional): Search in title, content, author, and summary
+- `primary_category` (string, optional): Filter by primary category
+- `secondary_category` (string, optional): Filter by secondary category (checks if category exists in secondary_categories JSON array)
+- `author` (string, optional): Filter by author name (partial match)
+- `published_from` (string, optional): Filter articles published from this date (YYYY-MM-DD)
+- `published_to` (string, optional): Filter articles published to this date (YYYY-MM-DD)
 - `page` (int, default: 1): Page number
 - `size` (int, default: 10, max: 100): Items per page
 
@@ -412,17 +432,23 @@ Get scraped data items.
   "items": [
     {
       "id": 1,
-      "job_id": 1,
       "url": "https://example.com/article",
       "title": "Article Title",
-      "content": "Article content...",
-      "excerpt": "Article excerpt...",
       "author": "Author Name",
-      "publication_date": "2024-01-01T00:00:00Z",
+      "published_date": "2024-01-01",
       "category": "News",
+      "content": "Article content...",
+      "summary": "Article summary...",
+      "primary_category": "News",
+      "secondary_categories": ["Technology", "Business"],
+      "author_link": "https://example.com/author",
+      "author_bio": "Author biography...",
+      "author_image_url": "https://example.com/author.jpg",
+      "article_metadata": {...},
       "tags": ["tag1", "tag2"],
-      "scraper_type": "housingwire",
-      "scraped_at": "2024-01-02T02:00:00Z"
+      "scraped_at": "2024-01-02T02:00:00Z",
+      "updated_at": "2024-01-02T02:00:00Z",
+      "is_active": true
     }
   ],
   "total": 100,
@@ -432,11 +458,11 @@ Get scraped data items.
 }
 ```
 
-### Get Scraped Data Item
+### Get HousingWire Article
 
-Get a specific scraped data item.
+Get a specific HousingWire article by ID.
 
-**Endpoint:** `GET /api/v1/data/{data_id}`
+**Endpoint:** `GET /api/v1/housingwire/{article_id}`
 
 **Authentication:** Required
 
@@ -444,30 +470,42 @@ Get a specific scraped data item.
 ```json
 {
   "id": 1,
-  "job_id": 1,
   "url": "https://example.com/article",
   "title": "Article Title",
-  "content": "Article content...",
-  "excerpt": "Article excerpt...",
   "author": "Author Name",
-  "publication_date": "2024-01-01T00:00:00Z",
+  "published_date": "2024-01-01",
   "category": "News",
+  "content": "Article content...",
+  "summary": "Article summary...",
+  "primary_category": "News",
+  "secondary_categories": ["Technology", "Business"],
+  "author_link": "https://example.com/author",
+  "author_bio": "Author biography...",
+  "author_image_url": "https://example.com/author.jpg",
+  "article_metadata": {...},
   "tags": ["tag1", "tag2"],
-  "item_metadata": {...},
-  "scraper_type": "housingwire",
-  "scraped_at": "2024-01-02T02:00:00Z"
+  "scraped_at": "2024-01-02T02:00:00Z",
+  "updated_at": "2024-01-02T02:00:00Z",
+  "is_active": true
 }
 ```
 
-### Delete Scraped Data
+### Delete HousingWire Article
 
-Delete a scraped data item.
+Delete a HousingWire article by ID. Requires `DATA_DELETE` permission.
 
-**Endpoint:** `DELETE /api/v1/data/{data_id}`
+**Endpoint:** `DELETE /api/v1/housingwire/{article_id}`
 
-**Authentication:** Required
+**Authentication:** Required (Permission: `data:delete`)
+
+**Path Parameters:**
+- `article_id` (int): The ID of the article to delete
 
 **Response:** `204 No Content`
+
+**Error Responses:**
+- `404 Not Found`: Article not found
+- `403 Forbidden`: User does not have `DATA_DELETE` permission
 
 ## Permissions & Roles Endpoints
 
@@ -683,6 +721,178 @@ Get roles for a user.
 }
 ```
 
+## User Permission Management Endpoints
+
+### Get My Permissions
+
+Get current user's permissions (for frontend UI).
+
+**Endpoint:** `GET /api/v1/permissions/me/permissions`
+
+**Authentication:** Required
+
+**Response:** `200 OK`
+```json
+[
+  "auth:login",
+  "auth:logout",
+  "job:create",
+  "job:read",
+  "job:update",
+  "data:read",
+  "data:list"
+]
+```
+
+### Get User Permissions
+
+Get all permissions for a user including roles, grants, denials, and effective permissions.
+
+**Endpoint:** `GET /api/v1/permissions/users/{user_id}/permissions`
+
+**Authentication:** Required (Permission: `user:read`)
+
+**Path Parameters:**
+- `user_id` (int): User ID
+
+**Response:** `200 OK`
+```json
+{
+  "user_id": 1,
+  "roles": [
+    {
+      "id": 2,
+      "name": "user",
+      "description": "Default user role",
+      "permissions": [...]
+    }
+  ],
+  "granted_permissions": [
+    {
+      "id": 15,
+      "name": "job:run",
+      "description": "Run job",
+      "resource": "job",
+      "action": "run"
+    }
+  ],
+  "denied_permissions": [
+    {
+      "id": 37,
+      "name": "job:delete",
+      "description": "Delete job",
+      "resource": "job",
+      "action": "delete"
+    }
+  ],
+  "effective_permissions": [
+    "auth:login",
+    "job:create",
+    "job:read",
+    "job:run",
+    "data:read"
+  ]
+}
+```
+
+### Grant Permission to User
+
+Grant a specific permission to a user (beyond their roles).
+
+**Endpoint:** `POST /api/v1/permissions/users/{user_id}/permissions/{permission_id}/grant`
+
+**Authentication:** Required (Permission: `user:manage_roles`)
+
+**Path Parameters:**
+- `user_id` (int): User ID
+- `permission_id` (int): Permission ID to grant
+
+**Response:** `200 OK`
+```json
+{
+  "user_id": 1,
+  "permission_id": 15,
+  "permission_name": "job:run",
+  "message": "Permission granted successfully"
+}
+```
+
+### Deny Permission from User
+
+Deny a specific permission from a user (even if they have it via role).
+
+**Endpoint:** `POST /api/v1/permissions/users/{user_id}/permissions/{permission_id}/deny`
+
+**Authentication:** Required (Permission: `user:manage_roles`)
+
+**Path Parameters:**
+- `user_id` (int): User ID
+- `permission_id` (int): Permission ID to deny
+
+**Request Body (optional):**
+```json
+{
+  "reason": "Temporary restriction due to policy violation"
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "user_id": 1,
+  "permission_id": 37,
+  "permission_name": "job:delete",
+  "reason": "Temporary restriction due to policy violation",
+  "message": "Permission denied successfully"
+}
+```
+
+**Note:** Cannot deny permissions from superusers.
+
+### Revoke Permission Grant
+
+Remove a permission grant from a user.
+
+**Endpoint:** `DELETE /api/v1/permissions/users/{user_id}/permissions/{permission_id}/grant`
+
+**Authentication:** Required (Permission: `user:manage_roles`)
+
+**Path Parameters:**
+- `user_id` (int): User ID
+- `permission_id` (int): Permission ID to revoke grant for
+
+**Response:** `200 OK`
+```json
+{
+  "user_id": 1,
+  "permission_id": 15,
+  "permission_name": "job:run",
+  "message": "Permission grant revoked successfully"
+}
+```
+
+### Revoke Permission Denial
+
+Remove a permission denial from a user (restore permission if they have it via role).
+
+**Endpoint:** `DELETE /api/v1/permissions/users/{user_id}/permissions/{permission_id}/deny`
+
+**Authentication:** Required (Permission: `user:manage_roles`)
+
+**Path Parameters:**
+- `user_id` (int): User ID
+- `permission_id` (int): Permission ID to revoke denial for
+
+**Response:** `200 OK`
+```json
+{
+  "user_id": 1,
+  "permission_id": 37,
+  "permission_name": "job:delete",
+  "message": "Permission denial revoked successfully"
+}
+```
+
 ## Error Codes
 
 | Status Code | Description |
@@ -708,4 +918,3 @@ When the server is running, access interactive API documentation:
 - **ReDoc**: http://localhost:8000/redoc
 
 These provide interactive documentation where you can test endpoints directly.
-

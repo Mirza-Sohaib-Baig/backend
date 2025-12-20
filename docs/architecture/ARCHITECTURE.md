@@ -86,7 +86,6 @@ SQLAlchemy ORM models:
 - **`scraping_job.py`**: Job scheduling and status models
 - **`scraping_task_run.py`**: Task execution tracking
 - **`scraper_cursor_state.py`**: Resume state management
-- **`scraped_data.py`**: Legacy unified data model
 - **`scraper_specific.py`**: Scraper-specific models (Reggora, Fannie Mae, HousingWire)
 
 ### 5. Scraper Layer (`app/scrapers/`)
@@ -317,4 +316,3 @@ Potential improvements:
 6. **Data Export**: CSV/JSON export functionality
 7. **Search**: Full-text search on scraped content
 8. **Analytics**: Job performance analytics
-

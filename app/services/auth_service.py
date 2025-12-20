@@ -2,18 +2,18 @@
 Authentication service
 """
 
-from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
 
-from app.models.user import User, UserRole
-from app.schemas.user import UserCreate, UserLogin
 from app.core.security import (
-    verify_password,
-    get_password_hash,
     create_access_token,
     create_refresh_token,
     decode_token,
+    get_password_hash,
+    verify_password,
 )
+from app.models.user import User
+from app.schemas.user import UserCreate, UserLogin
 
 
 class AuthService:
@@ -24,11 +24,7 @@ class AuthService:
         """Register a new user"""
         # Check if user already exists
         existing_user = (
-            db.query(User)
-            .filter(
-                (User.email == user_data.email) | (User.username == user_data.username)
-            )
-            .first()
+            db.query(User).filter((User.email == user_data.email) | (User.username == user_data.username)).first()
         )
         if existing_user:
             raise HTTPException(
@@ -43,7 +39,6 @@ class AuthService:
             username=user_data.username,
             hashed_password=hashed_password,
             full_name=user_data.full_name,
-            role=UserRole.USER.value,  # Use string value "user"
         )
         db.add(db_user)
         db.commit()
@@ -67,12 +62,8 @@ class AuthService:
             )
 
         # Create tokens (sub must be a string for JWT)
-        access_token = create_access_token(
-            data={"sub": str(user.id), "username": user.username}
-        )
-        refresh_token = create_refresh_token(
-            data={"sub": str(user.id), "username": user.username}
-        )
+        access_token = create_access_token(data={"sub": str(user.id), "username": user.username})
+        refresh_token = create_refresh_token(data={"sub": str(user.id), "username": user.username})
 
         return user, access_token, refresh_token
 
@@ -102,7 +93,5 @@ class AuthService:
             )
 
         # user_id_str is already a string from token
-        access_token = create_access_token(
-            data={"sub": user_id_str, "username": username}
-        )
+        access_token = create_access_token(data={"sub": user_id_str, "username": username})
         return access_token

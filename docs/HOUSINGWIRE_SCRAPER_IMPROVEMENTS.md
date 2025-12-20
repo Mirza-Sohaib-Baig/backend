@@ -31,7 +31,7 @@ Multi-source category extraction:
 - **Method 2**: JSON-LD `articleSection` field
 - **Method 3**: Meta tag `article:section` (comma-separated)
 - **Method 4**: URL path parsing (fallback)
-- **Output**: 
+- **Output**:
   - `primary_category`: First category
   - `secondary_categories`: Remaining categories
   - `all_categories`: Complete list
@@ -64,7 +64,7 @@ Multi-method tag extraction:
 
 ### Key Selectors Identified:
 
-1. **Title**: 
+1. **Title**:
    - `header h1` (primary)
    - `meta[property="og:title"]` (fallback)
 
@@ -141,4 +141,3 @@ The scraper now returns enhanced `ScraperResult` objects with:
 3. **Related Articles**: Extract related article links
 4. **Comments**: Extract comment count/metadata
 5. **Social Shares**: Extract share counts if available
-

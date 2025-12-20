@@ -1,14 +1,9 @@
 """Pydantic schemas for API requests and responses"""
 
-from app.schemas.user import UserCreate, UserResponse, UserLogin, Token, TokenRefresh
-from app.schemas.scraping_job import (
-    ScrapingJobCreate,
-    ScrapingJobUpdate,
-    ScrapingJobResponse,
-    ScrapingJobList,
-)
-from app.schemas.scraping_task_run import ScrapingTaskRunResponse, ScrapingTaskRunList
-from app.schemas.scraped_data import ScrapedDataResponse, ScrapedDataList
+from app.schemas.housingwire_article import HousingWireArticleList, HousingWireArticleResponse
+from app.schemas.scraping_job import ScrapingJobCreate, ScrapingJobList, ScrapingJobResponse, ScrapingJobUpdate
+from app.schemas.scraping_task_run import ScrapingTaskRunList, ScrapingTaskRunResponse
+from app.schemas.user import Token, TokenRefresh, UserCreate, UserLogin, UserResponse
 
 __all__ = [
     "UserCreate",
@@ -22,7 +17,6 @@ __all__ = [
     "ScrapingJobList",
     "ScrapingTaskRunResponse",
     "ScrapingTaskRunList",
-    "ScrapedDataResponse",
-    "ScrapedDataList",
+    "HousingWireArticleResponse",
+    "HousingWireArticleList",
 ]
-

@@ -6,19 +6,19 @@ Uses unified database connection and saves to scraper-specific tables
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
-from typing import List, Dict, Any, Optional, Tuple
-from urllib.parse import urljoin, urlparse
 from decimal import Decimal
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup, Tag
 from dateutil import parser as date_parser
 
-from app.scrapers.base import BaseScraper, ScraperResult
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.logging_config import get_logger
-from app.models.scraper_specific import ReggoraSitemapUrl, ReggoraResource
+from app.models.scraper_specific import ReggoraResource, ReggoraSitemapUrl
+from app.scrapers.base import BaseScraper, ScraperResult
 
 # Use scraper-specific logger for better debugging
 logger = get_logger("app.scrapers.reggora")
@@ -58,27 +58,21 @@ class ReggoraScraper(BaseScraper):
         self._urls_cache = urls
 
         if not urls:
-            logger.warning(
-                "No URLs found from sitemap! "
-                "This may indicate a problem with sitemap fetching."
-            )
+            logger.warning("No URLs found from sitemap! " "This may indicate a problem with sitemap fetching.")
             return []
 
         # Filter out already-scraped URLs
         new_urls = self._filter_already_scraped(urls)
         filtered_count = len(urls) - len(new_urls)
         logger.info(
-            "Found %d URLs from sitemap, %d new URLs to scrape "
-            "(filtered out %d already-scraped URLs)",
+            "Found %d URLs from sitemap, %d new URLs to scrape " "(filtered out %d already-scraped URLs)",
             len(urls),
             len(new_urls),
             filtered_count,
         )
 
         if not new_urls:
-            logger.warning(
-                "All URLs have already been scraped! No new URLs to process."
-            )
+            logger.warning("All URLs have already been scraped! No new URLs to process.")
 
         return new_urls
 
@@ -86,9 +80,7 @@ class ReggoraScraper(BaseScraper):
         """Fetch URLs from Reggora sitemap and store in database"""
         db = SessionLocal()
         try:
-            all_urls: List[
-                Tuple[str, str, Optional[str], Optional[str], Optional[float]]
-            ] = []
+            all_urls: List[Tuple[str, str, Optional[str], Optional[str], Optional[float]]] = []
             sitemap_urls = []
             sitemap_index_url = f"{self.base_url}/sitemap.xml"
 
@@ -112,9 +104,7 @@ class ReggoraScraper(BaseScraper):
                         for url in root.findall(f".//{sitemap_ns}url"):
                             loc = url.find(f"{sitemap_ns}loc")
                             if loc is not None and loc.text:
-                                all_urls.append(
-                                    (loc.text, sitemap_index_url, None, None, None)
-                                )
+                                all_urls.append((loc.text, sitemap_index_url, None, None, None))
 
                         logger.info(
                             "Found %d sitemap files and %d URLs in main sitemap",
@@ -124,9 +114,7 @@ class ReggoraScraper(BaseScraper):
                     except ET.ParseError as e:
                         logger.warning("Failed to parse sitemap index as XML: %s", e)
                 else:
-                    logger.warning(
-                        "Sitemap index returned status %d", response.status_code
-                    )
+                    logger.warning("Sitemap index returned status %d", response.status_code)
             except requests.RequestException as e:
                 logger.warning("Error fetching sitemap index: %s", e)
 
@@ -146,15 +134,9 @@ class ReggoraScraper(BaseScraper):
                                 priority = url.find(f"{sitemap_ns}priority")
 
                                 if loc is not None and loc.text:
-                                    lastmod_text = (
-                                        lastmod.text
-                                        if lastmod is not None and lastmod.text
-                                        else None
-                                    )
+                                    lastmod_text = lastmod.text if lastmod is not None and lastmod.text else None
                                     changefreq_text = (
-                                        changefreq.text
-                                        if changefreq is not None and changefreq.text
-                                        else None
+                                        changefreq.text if changefreq is not None and changefreq.text else None
                                     )
                                     parsed_priority = None
                                     if priority is not None and priority.text:
@@ -173,13 +155,9 @@ class ReggoraScraper(BaseScraper):
                                     )
 
                             url_count = len(root.findall(f".//{sitemap_ns}url"))
-                            logger.info(
-                                "Fetched %d URLs from %s", url_count, sitemap_url
-                            )
+                            logger.info("Fetched %d URLs from %s", url_count, sitemap_url)
                         except ET.ParseError as e:
-                            logger.warning(
-                                "Failed to parse sitemap %s: %s", sitemap_url, e
-                            )
+                            logger.warning("Failed to parse sitemap %s: %s", sitemap_url, e)
                     else:
                         logger.warning(
                             "Failed to fetch sitemap %s: HTTP %d",
@@ -200,11 +178,7 @@ class ReggoraScraper(BaseScraper):
                     priority_val: Optional[float] = url_tuple[4]
 
                     # Check if already exists
-                    existing = (
-                        db.query(ReggoraSitemapUrl)
-                        .filter(ReggoraSitemapUrl.page_url == page_url)
-                        .first()
-                    )
+                    existing = db.query(ReggoraSitemapUrl).filter(ReggoraSitemapUrl.page_url == page_url).first()
 
                     if not existing:
                         lastmod_dt = None
@@ -245,11 +219,7 @@ class ReggoraScraper(BaseScraper):
 
             # Filter for Reggora content pages
             filtered_urls = [
-                url
-                for url in unique_urls
-                if any(
-                    path in url for path in ["/resource/", "/blog/", "/case-studies/"]
-                )
+                url for url in unique_urls if any(path in url for path in ["/resource/", "/blog/", "/case-studies/"])
             ]
 
             logger.info(
@@ -329,13 +299,9 @@ class ReggoraScraper(BaseScraper):
             if not content or len(content.strip()) == 0:
                 logger.warning("No content extracted for URL: %s", url)
             elif len(content.strip()) < 50:
-                logger.warning(
-                    "Content too short for URL: %s (length: %d)", url, len(content)
-                )
+                logger.warning("Content too short for URL: %s (length: %d)", url, len(content))
             else:
-                logger.debug(
-                    "Extracted content for URL: %s (length: %d)", url, len(content)
-                )
+                logger.debug("Extracted content for URL: %s (length: %d)", url, len(content))
 
             # Extract excerpt/meta description
             excerpt = self._extract_excerpt(soup)
@@ -378,9 +344,7 @@ class ReggoraScraper(BaseScraper):
                 success=True,
             )
         except (ValueError, AttributeError, KeyError, TypeError) as e:
-            logger.error(
-                "Error extracting data from %s: %s", url, str(e), exc_info=True
-            )
+            logger.error("Error extracting data from %s: %s", url, str(e), exc_info=True)
             return ScraperResult(
                 url=url,
                 success=False,
@@ -535,22 +499,10 @@ class ReggoraScraper(BaseScraper):
                 for elem in elem_copy.find_all(["p", "div", "blockquote"]):
                     # Check if element comes before first h2 by comparing positions
                     try:
-                        elem_siblings = (
-                            list(first_h2.parent.children) if first_h2.parent else []
-                        )
-                        first_h2_index = (
-                            elem_siblings.index(first_h2)
-                            if first_h2 in elem_siblings
-                            else -1
-                        )
-                        elem_index = (
-                            elem_siblings.index(elem) if elem in elem_siblings else -1
-                        )
-                        if (
-                            elem_index >= 0
-                            and first_h2_index >= 0
-                            and elem_index < first_h2_index
-                        ):
+                        elem_siblings = list(first_h2.parent.children) if first_h2.parent else []
+                        first_h2_index = elem_siblings.index(first_h2) if first_h2 in elem_siblings else -1
+                        elem_index = elem_siblings.index(elem) if elem in elem_siblings else -1
+                        if elem_index >= 0 and first_h2_index >= 0 and elem_index < first_h2_index:
                             text = elem.get_text(strip=True)
                             if text and len(text) > 20:
                                 intro_parts.append(text)
@@ -567,11 +519,7 @@ class ReggoraScraper(BaseScraper):
             # Fallback: just return all text, but clean it
             full_text = elem_copy.get_text(separator="\n", strip=True)
             # Remove very short or duplicate lines
-            lines = [
-                line.strip()
-                for line in full_text.split("\n")
-                if line.strip() and len(line.strip()) > 5
-            ]
+            lines = [line.strip() for line in full_text.split("\n") if line.strip() and len(line.strip()) > 5]
             return "\n\n".join(lines)
 
     def _extract_content(self, soup: BeautifulSoup) -> str:
@@ -905,9 +853,7 @@ class ReggoraScraper(BaseScraper):
 
         return tags
 
-    def _extract_images(
-        self, soup: BeautifulSoup, base_url: str
-    ) -> List[Dict[str, Any]]:
+    def _extract_images(self, soup: BeautifulSoup, base_url: str) -> List[Dict[str, Any]]:
         """Extract images from page"""
         images = []
 
@@ -941,9 +887,7 @@ class ReggoraScraper(BaseScraper):
 
         return images
 
-    def _extract_links(
-        self, soup: BeautifulSoup, base_url: str
-    ) -> List[Dict[str, Any]]:
+    def _extract_links(self, soup: BeautifulSoup, base_url: str) -> List[Dict[str, Any]]:
         """Extract links from page"""
         links = []
         base_domain = urlparse(base_url).netloc

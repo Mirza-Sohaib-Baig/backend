@@ -2,32 +2,30 @@
 Scraper service for managing scraping operations
 """
 
-from typing import List, Dict, Any, Optional
-from sqlalchemy.orm import Session
-from datetime import datetime
 import logging
+import uuid
+from datetime import datetime
+from typing import Any, Dict, List, Optional
 
-from app.core.logging_config import get_logger
+from sqlalchemy.orm import Session
+
 from app.core.config import settings
-from app.models.scraping_job import ScrapingJob, JobStatus, ScraperType
-from app.models.scraping_task_run import ScrapingTaskRun, TaskRunStatus
+from app.core.logging_config import get_logger
 from app.models.scraper_cursor_state import ScraperCursorState
 from app.models.scraper_specific import (
-    ReggoraResource,
-    ReggoraImage,
-    ReggoraLink,
     FannieMaePage,
-    FannieMaePageLink,
     FannieMaePageImage,
-    FannieMaePageDocument,
+    FannieMaePageLink,
     HousingWireArticle,
     HousingWireTag,
-    HousingWireCategory,
-    housingwire_article_tags,
+    ReggoraImage,
+    ReggoraLink,
+    ReggoraResource,
 )
+from app.models.scraping_job import JobStatus, ScraperType, ScrapingJob
+from app.models.scraping_task_run import ScrapingTaskRun, TaskRunStatus
+from app.scrapers.base import ScraperResult
 from app.scrapers.factory import ScraperFactory
-from app.scrapers.base import BaseScraper, ScraperResult
-import uuid
 
 logger = get_logger(__name__)
 
@@ -43,9 +41,7 @@ class ScraperService:
         # Validate content - prevent saving empty or minimal content
         content = result.content if result.content else ""
         if not content or len(content.strip()) == 0:
-            logger.warning(
-                "Skipping save for Reggora resource with empty content: %s", result.url
-            )
+            logger.warning("Skipping save for Reggora resource with empty content: %s", result.url)
             raise ValueError(f"Cannot save resource with empty content: {result.url}")
         elif len(content.strip()) < 50:
             logger.warning(
@@ -53,14 +49,10 @@ class ScraperService:
                 len(content),
                 result.url,
             )
-            raise ValueError(
-                f"Cannot save resource with content too short ({len(content)} chars): {result.url}"
-            )
+            raise ValueError(f"Cannot save resource with content too short ({len(content)} chars): {result.url}")
 
         # Check if resource already exists
-        existing = (
-            db.query(ReggoraResource).filter(ReggoraResource.url == result.url).first()
-        )
+        existing = db.query(ReggoraResource).filter(ReggoraResource.url == result.url).first()
         if existing:
             # Update existing resource - don't overwrite with empty content
             if result.title:
@@ -142,7 +134,8 @@ class ScraperService:
         if not is_binary:
             if not content or len(content.strip()) == 0:
                 logger.warning(
-                    "Skipping save for Fannie Mae page with empty content: %s", result.url
+                    "Skipping save for Fannie Mae page with empty content: %s",
+                    result.url,
                 )
                 raise ValueError(f"Cannot save page with empty content: {result.url}")
             elif len(content.strip()) < 50:
@@ -151,14 +144,10 @@ class ScraperService:
                     len(content),
                     result.url,
                 )
-                raise ValueError(
-                    f"Cannot save page with content too short ({len(content)} chars): {result.url}"
-                )
+                raise ValueError(f"Cannot save page with content too short ({len(content)} chars): {result.url}")
 
         # Check if page already exists
-        existing = (
-            db.query(FannieMaePage).filter(FannieMaePage.url == result.url).first()
-        )
+        existing = db.query(FannieMaePage).filter(FannieMaePage.url == result.url).first()
         if existing:
             # Update existing page - don't overwrite with empty content
             if result.title:
@@ -203,11 +192,7 @@ class ScraperService:
             except IntegrityError:
                 # URL already exists (race condition), rollback and fetch existing
                 db.rollback()
-                existing = (
-                    db.query(FannieMaePage)
-                    .filter(FannieMaePage.url == result.url)
-                    .first()
-                )
+                existing = db.query(FannieMaePage).filter(FannieMaePage.url == result.url).first()
                 if existing:
                     # Update existing page - don't overwrite with empty content
                     if result.title:
@@ -278,24 +263,19 @@ class ScraperService:
                 len(content),
                 result.url,
             )
-            raise ValueError(
-                f"Cannot save article with content too short ({len(content)} chars): {result.url}"
-            )
+            raise ValueError(f"Cannot save article with content too short ({len(content)} chars): {result.url}")
 
         # Check if article already exists
-        existing = (
-            db.query(HousingWireArticle)
-            .filter(HousingWireArticle.url == result.url)
-            .first()
-        )
+        existing = db.query(HousingWireArticle).filter(HousingWireArticle.url == result.url).first()
         # Extract metadata fields
         metadata = result.metadata or {}
         author_link = metadata.get("author_link")
         author_bio = metadata.get("author_bio")
         author_image_url = metadata.get("author_image_url")
+        featured_image_url = metadata.get("featured_image_url")
         primary_category = metadata.get("primary_category")
         secondary_categories = metadata.get("secondary_categories")
-        
+
         if existing:
             # Update existing article - don't overwrite with empty content
             if result.title:
@@ -320,6 +300,8 @@ class ScraperService:
                 existing.author_bio = author_bio  # type: ignore[assignment]
             if author_image_url:
                 existing.author_image_url = author_image_url  # type: ignore[assignment]
+            if featured_image_url:
+                existing.featured_image_url = featured_image_url  # type: ignore[assignment]
             if primary_category:
                 existing.primary_category = primary_category  # type: ignore[assignment]
             if secondary_categories:
@@ -347,6 +329,7 @@ class ScraperService:
                 author_link=author_link,
                 author_bio=author_bio,
                 author_image_url=author_image_url,
+                featured_image_url=featured_image_url,
                 primary_category=primary_category,
                 secondary_categories=secondary_categories,
                 article_metadata=metadata,
@@ -360,11 +343,7 @@ class ScraperService:
                 if not tag_name:
                     continue
                 # Get or create tag
-                tag = (
-                    db.query(HousingWireTag)
-                    .filter(HousingWireTag.name == tag_name)
-                    .first()
-                )
+                tag = db.query(HousingWireTag).filter(HousingWireTag.name == tag_name).first()
                 if not tag:
                     tag = HousingWireTag(name=tag_name)
                     db.add(tag)
@@ -374,12 +353,22 @@ class ScraperService:
                 if tag not in article.tags:
                     article.tags.append(tag)
 
+        # Classify article using weighted algorithm
+        try:
+            from app.services.housingwire_classification_service import HousingWireClassificationService
+
+            classifier = HousingWireClassificationService()
+            classifications = classifier.classify_article(article, db)
+            if classifications:
+                logger.debug(f"Classified article {article.id} into {len(classifications)} categories")
+        except Exception as e:
+            # Log error but don't fail article save
+            logger.warning(f"Failed to classify article {article.id}: {e}", exc_info=True)
+
         return article.id
 
     @staticmethod
-    def _save_scraper_data(
-        db: Session, result: ScraperResult, scraper_type: ScraperType, job_id: int
-    ):
+    def _save_scraper_data(db: Session, result: ScraperResult, scraper_type: ScraperType, job_id: int):
         """Save scraper data to scraper-specific tables based on scraper type"""
         if scraper_type == ScraperType.REGGORA:
             return ScraperService._save_reggora_data(db, result, job_id)
@@ -418,7 +407,7 @@ class ScraperService:
 
         # Get scraper-specific logger for better debugging
         scraper_logger = get_logger(f"app.scrapers.{job.scraper_type.value}")
-        
+
         try:
             # Get scraper instance
             scraper = ScraperFactory.create_scraper(job.scraper_type, job.config)
@@ -426,21 +415,17 @@ class ScraperService:
 
             # Get URLs to scrape
             # Use get_or_create pattern to avoid duplicate key errors
-            cursor_state = (
-                db.query(ScraperCursorState)
-                .filter(ScraperCursorState.job_id == job_id)
-                .first()
-            )
+            cursor_state = db.query(ScraperCursorState).filter(ScraperCursorState.job_id == job_id).first()
 
             # Check if we should resume from previous job or start fresh
             # Resume only if cursor exists AND we have a last_url (meaning previous job didn't complete)
             should_resume = (
-                cursor_state 
-                and cursor_state.last_url 
+                cursor_state
+                and cursor_state.last_url
                 and cursor_state.last_position is not None
                 and cursor_state.last_position > 0
             )
-            
+
             if should_resume:
                 # Resume from where previous job left off
                 scraper_logger.info(
@@ -463,19 +448,22 @@ class ScraperService:
                 scraper_logger.info(
                     f"Starting fresh job {job_id} - fetching URLs dynamically (will skip already-scraped URLs)"
                 )
-                logger.info(
-                    f"[{job.scraper_type.value}] Starting fresh job {job_id} - fetching URLs from sitemap"
-                )
+                logger.info(f"[{job.scraper_type.value}] Starting fresh job {job_id} - fetching URLs from sitemap")
                 scraper_logger.info("Calling scraper.get_initial_urls() to fetch URLs...")
                 try:
                     urls = scraper.get_initial_urls()
-                    scraper_logger.info(f"✓ Successfully fetched {len(urls)} URLs to scrape (already-scraped URLs filtered out)")
+                    scraper_logger.info(
+                        f"✓ Successfully fetched {len(urls)} URLs to scrape (already-scraped URLs filtered out)"
+                    )
                     logger.info(f"[{job.scraper_type.value}] Fetched {len(urls)} URLs for job {job_id}")
                 except Exception as e:
                     scraper_logger.error(f"✗ Error fetching URLs: {e}", exc_info=True)
-                    logger.error(f"[{job.scraper_type.value}] Error fetching URLs for job {job_id}: {e}", exc_info=True)
+                    logger.error(
+                        f"[{job.scraper_type.value}] Error fetching URLs for job {job_id}: {e}",
+                        exc_info=True,
+                    )
                     raise
-                
+
                 if not urls:
                     scraper_logger.warning(f"No URLs to scrape - all URLs may have already been scraped")
                     logger.warning(f"[{job.scraper_type.value}] No URLs to scrape for job {job_id}")
@@ -484,7 +472,12 @@ class ScraperService:
                     task_run.completed_at = datetime.utcnow()
                     task_run.items_scraped = 0
                     task_run.items_failed = 0
-                    task_run.logs = [{"message": "No URLs to scrape - all URLs already scraped", "timestamp": datetime.utcnow().isoformat()}]
+                    task_run.logs = [
+                        {
+                            "message": "No URLs to scrape - all URLs already scraped",
+                            "timestamp": datetime.utcnow().isoformat(),
+                        }
+                    ]
                     job.status = JobStatus.COMPLETED
                     db.commit()
                     scraper_logger.info("Job marked as completed - no URLs to scrape")
@@ -511,15 +504,10 @@ class ScraperService:
                     except Exception as e:
                         # If duplicate key error (race condition), query for existing one
                         db.rollback()
-                        if (
-                            "duplicate key" in str(e).lower()
-                            or "unique constraint" in str(e).lower()
-                        ):
+                        if "duplicate key" in str(e).lower() or "unique constraint" in str(e).lower():
                             # Another process created it, fetch it
                             cursor_state = (
-                                db.query(ScraperCursorState)
-                                .filter(ScraperCursorState.job_id == job_id)
-                                .first()
+                                db.query(ScraperCursorState).filter(ScraperCursorState.job_id == job_id).first()
                             )
                             if cursor_state and not should_resume:
                                 # Update existing one (only if not resuming)
@@ -549,7 +537,12 @@ class ScraperService:
                 task_run.completed_at = datetime.utcnow()
                 task_run.items_scraped = 0
                 task_run.items_failed = 0
-                task_run.logs = [{"message": "No URLs to scrape", "timestamp": datetime.utcnow().isoformat()}]
+                task_run.logs = [
+                    {
+                        "message": "No URLs to scrape",
+                        "timestamp": datetime.utcnow().isoformat(),
+                    }
+                ]
                 job.status = JobStatus.COMPLETED
                 db.commit()
                 scraper_logger.info("Job completed - no URLs to scrape")
@@ -563,33 +556,27 @@ class ScraperService:
                 batch_size = settings.get_scraper_batch_size(job.scraper_type.value)
 
             total_urls = len(urls)
-            scraper_logger.info(
-                f"═══════════════════════════════════════════════════════════════"
-            )
+            scraper_logger.info(f"═══════════════════════════════════════════════════════════════")
             scraper_logger.info(
                 f"Job {job_id} ({job.name}) - Starting to scrape {total_urls} URLs in batches of {batch_size}"
             )
-            scraper_logger.info(
-                f"Scraper: {job.scraper_type.value} | Job ID: {job_id} | Task Run ID: {task_run.id}"
-            )
-            scraper_logger.info(
-                f"═══════════════════════════════════════════════════════════════"
-            )
-            logger.info(
-                f"[{job.scraper_type.value}] Starting to scrape {total_urls} URLs in batches of {batch_size}"
-            )
+            scraper_logger.info(f"Scraper: {job.scraper_type.value} | Job ID: {job_id} | Task Run ID: {task_run.id}")
+            scraper_logger.info(f"═══════════════════════════════════════════════════════════════")
+            logger.info(f"[{job.scraper_type.value}] Starting to scrape {total_urls} URLs in batches of {batch_size}")
 
             items_scraped = 0
             items_failed = 0
             logs = []
 
             # Process URLs in batches
-            scraper_logger.info(f"Starting batch processing: {total_urls} URLs in {((total_urls + batch_size - 1) // batch_size)} batches")
+            scraper_logger.info(
+                f"Starting batch processing: {total_urls} URLs in {((total_urls + batch_size - 1) // batch_size)} batches"
+            )
             for batch_start in range(0, total_urls, batch_size):
                 batch_end = min(batch_start + batch_size, total_urls)
                 batch_urls = urls[batch_start:batch_end]
 
-                batch_num = batch_start//batch_size + 1
+                batch_num = batch_start // batch_size + 1
                 total_batches = (total_urls + batch_size - 1) // batch_size
                 progress_pct = (batch_start / total_urls * 100) if total_urls > 0 else 0
                 scraper_logger.info(
@@ -607,10 +594,17 @@ class ScraperService:
                     scraper_logger.info(f"✓ Batch {batch_num} scraping completed: {len(batch_results)} results")
                 except Exception as e:
                     scraper_logger.error(f"✗ Error in batch {batch_num}: {e}", exc_info=True)
-                    logger.error(f"[{job.scraper_type.value}] Error scraping batch {batch_num}: {e}", exc_info=True)
+                    logger.error(
+                        f"[{job.scraper_type.value}] Error scraping batch {batch_num}: {e}",
+                        exc_info=True,
+                    )
                     # Create failed results for this batch
                     batch_results = [
-                        ScraperResult(url=url, success=False, error=f"Batch processing error: {str(e)}")
+                        ScraperResult(
+                            url=url,
+                            success=False,
+                            error=f"Batch processing error: {str(e)}",
+                        )
                         for url in batch_urls
                     ]
                     items_failed += len(batch_results)
@@ -624,7 +618,7 @@ class ScraperService:
                         content = result.content if result.content else ""
                         metadata = result.metadata or {}
                         is_binary = metadata.get("is_binary", False)
-                        
+
                         # Skip saving if content is empty or too short (unless it's a binary file)
                         if not is_binary:
                             if not content or len(content.strip()) == 0:
@@ -658,12 +652,10 @@ class ScraperService:
                                     }
                                 )
                                 continue
-                        
+
                         # Save scraped data to scraper-specific tables
                         try:
-                            ScraperService._save_scraper_data(
-                                db, result, job.scraper_type, job_id
-                            )
+                            ScraperService._save_scraper_data(db, result, job.scraper_type, job_id)
                             items_scraped += 1
                         except ValueError as e:
                             # Content validation error - already logged, just skip
@@ -717,11 +709,7 @@ class ScraperService:
                     cursor_state.progress_data = {
                         "total_urls": total_urls,
                         "processed": global_index + 1,
-                        "percentage": (
-                            round((global_index + 1) / total_urls * 100, 2)
-                            if total_urls > 0
-                            else 0
-                        ),
+                        "percentage": (round((global_index + 1) / total_urls * 100, 2) if total_urls > 0 else 0),
                     }
                     try:
                         db.commit()
@@ -730,7 +718,7 @@ class ScraperService:
                         db.rollback()
 
                 # Log batch progress
-                batch_num = batch_start//batch_size + 1
+                batch_num = batch_start // batch_size + 1
                 total_batches = (total_urls + batch_size - 1) // batch_size
                 scraper_logger.info(
                     f"Batch {batch_num}/{total_batches} completed: {items_scraped} scraped, {items_failed} failed so far"
@@ -745,7 +733,7 @@ class ScraperService:
             task_run.items_scraped = items_scraped
             task_run.items_failed = items_failed
             task_run.logs = logs
-            
+
             # Update cursor state to mark completion (reset for next job to start fresh)
             if cursor_state:
                 cursor_state.completed_items = items_scraped
@@ -753,7 +741,7 @@ class ScraperService:
                 cursor_state.last_url = None  # Reset to allow next job to start fresh
                 cursor_state.last_position = 0
                 db.commit()
-            
+
             db.commit()
 
             # Update job status
@@ -761,7 +749,7 @@ class ScraperService:
             db.commit()
 
             # Save authentication session if scraper supports it (e.g., HousingWire)
-            if hasattr(scraper, 'save_session'):
+            if hasattr(scraper, "save_session"):
                 try:
                     scraper.save_session()
                     scraper_logger.info("Authentication session saved for scraper")
@@ -771,19 +759,13 @@ class ScraperService:
                     logger.warning(f"[{job.scraper_type.value}] Failed to save authentication session: {e}")
 
             # Log completion summary
-            success_rate = (items_scraped/total_urls*100) if total_urls > 0 else 0
-            scraper_logger.info(
-                f"═══════════════════════════════════════════════════════════════"
-            )
-            scraper_logger.info(
-                f"Job {job_id} ({job.name}) - COMPLETED"
-            )
+            success_rate = (items_scraped / total_urls * 100) if total_urls > 0 else 0
+            scraper_logger.info(f"═══════════════════════════════════════════════════════════════")
+            scraper_logger.info(f"Job {job_id} ({job.name}) - COMPLETED")
             scraper_logger.info(
                 f"Total URLs: {total_urls} | Scraped: {items_scraped} | Failed: {items_failed} | Success Rate: {success_rate:.1f}%"
             )
-            scraper_logger.info(
-                f"═══════════════════════════════════════════════════════════════"
-            )
+            scraper_logger.info(f"═══════════════════════════════════════════════════════════════")
             logger.info(
                 f"[{job.scraper_type.value}] Job {job_id} completed: {items_scraped} scraped, {items_failed} failed out of {total_urls} URLs ({success_rate:.1f}% success rate)"
             )
@@ -807,7 +789,7 @@ class ScraperService:
         finally:
             # Cleanup scraper resources (especially important for async scrapers like FannieMae)
             try:
-                if 'scraper' in locals() and hasattr(scraper, 'cleanup'):
+                if "scraper" in locals() and hasattr(scraper, "cleanup"):
                     scraper.cleanup()
             except Exception as cleanup_error:
                 logger.warning(f"Error during scraper cleanup: {cleanup_error}")

@@ -2,30 +2,26 @@
 Scraper management endpoints
 """
 
+from datetime import datetime
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
-from sqlalchemy.orm import Session
-from sqlalchemy import desc
 
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from rq import Retry
+from sqlalchemy import desc
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_active_user
-from app.core.config import settings
-from app.models.user import User
-from app.models.scraping_job import ScrapingJob, JobStatus, ScheduleType, ScraperType
+from app.models.scraping_job import JobStatus, ScheduleType, ScraperType, ScrapingJob
 from app.models.scraping_task_run import ScrapingTaskRun
-from app.schemas.scraping_job import (
-    ScrapingJobCreate,
-    ScrapingJobUpdate,
-    ScrapingJobResponse,
-    ScrapingJobList,
-)
-from app.schemas.scraping_task_run import ScrapingTaskRunResponse, ScrapingTaskRunList
-from app.services.scraper_service import ScraperService
-from app.scheduler.scheduler import execute_job_immediately, schedule_job, enqueue_scraping_job
+from app.models.user import User
 from app.rq_config import get_queue_map
+from app.scheduler.scheduler import enqueue_scraping_job, execute_job_immediately, schedule_job
+from app.schemas.scraping_job import ScrapingJobCreate, ScrapingJobList, ScrapingJobResponse, ScrapingJobUpdate
+from app.schemas.scraping_task_run import ScrapingTaskRunList, ScrapingTaskRunResponse
+from app.services.scraper_service import ScraperService
 from app.tasks.scraping_tasks import run_scraping_job
-from rq import Retry
-from datetime import datetime
 
 router = APIRouter()
 
@@ -37,10 +33,10 @@ def run_scraper_now(
     db: Session = Depends(get_db),
 ):
     """Run a scraper immediately by enqueuing to RQ"""
-    # Set schedule_type: HOURLY for all scrapers (automatic scheduling)
-    schedule_type = ScheduleType.HOURLY
+    # Set schedule_type: MANUAL for one-time runs (prevents APScheduler scheduling)
+    schedule_type = ScheduleType.MANUAL
     schedule_config = {}
-    
+
     # Create temporary job
     job = ScrapingJob(
         name=job_data.name,
@@ -55,7 +51,7 @@ def run_scraper_now(
     db.add(job)
     db.commit()
     db.refresh(job)
-    
+
     # Register with scheduler if scheduled (not manual)
     if job.schedule_type != ScheduleType.MANUAL:
         schedule_job(job)
@@ -64,27 +60,27 @@ def run_scraper_now(
     try:
         # Get queue map (will initialize if needed)
         queue_map = get_queue_map()
-        
+
         queue = queue_map.get(job.scraper_type.value)
         if not queue:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"No queue found for scraper type: {job.scraper_type.value}. Available queues: {list(queue_map.keys())}",
             )
-        
+
         rq_job = queue.enqueue(
             run_scraping_job,
             job.id,
             current_user.id,
             retry=Retry(max=3, interval=[10, 30, 60]),
-            result_ttl=settings.RQ_RESULT_TTL  # Keep results for configured duration
+            result_ttl=settings.RQ_RESULT_TTL,  # Keep results for configured duration
         )
-        
+
         return {
             "job_id": job.id,
             "rq_job_id": rq_job.id,
             "status": "queued",
-            "message": f"Job enqueued to {job.scraper_type.value} queue"
+            "message": f"Job enqueued to {job.scraper_type.value} queue",
         }
     except Exception as e:
         raise HTTPException(
@@ -113,11 +109,11 @@ def schedule_scraper(
     db.add(job)
     db.commit()
     db.refresh(job)
-    
+
     # Schedule the job if it's not manual
     if job.schedule_type != ScheduleType.MANUAL:
         schedule_job(job)
-    
+
     return job
 
 
@@ -150,10 +146,14 @@ def get_job(
     db: Session = Depends(get_db),
 ):
     """Get a specific scraping job"""
-    job = db.query(ScrapingJob).filter(
-        ScrapingJob.id == job_id,
-        ScrapingJob.user_id == current_user.id,
-    ).first()
+    job = (
+        db.query(ScrapingJob)
+        .filter(
+            ScrapingJob.id == job_id,
+            ScrapingJob.user_id == current_user.id,
+        )
+        .first()
+    )
     if not job:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -215,9 +215,7 @@ def get_logs(
     db: Session = Depends(get_db),
 ):
     """Get scraping task run logs"""
-    query = db.query(ScrapingTaskRun).join(ScrapingJob).filter(
-        ScrapingJob.user_id == current_user.id
-    )
+    query = db.query(ScrapingTaskRun).join(ScrapingJob).filter(ScrapingJob.user_id == current_user.id)
     if job_id:
         query = query.filter(ScrapingTaskRun.job_id == job_id)
 
@@ -232,4 +230,3 @@ def get_logs(
         "size": size,
         "pages": pages,
     }
-

@@ -1,10 +1,3 @@
 """
 Scraping tasks module
 """
-
-
-
-
-
-
-
